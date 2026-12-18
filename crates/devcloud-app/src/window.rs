@@ -47,7 +47,8 @@ pub fn run(backend: Arc<AppBackend>, show_on_start: bool) -> Result<(), String> 
 impl Shell {
     fn open_window(&mut self, el: &ActiveEventLoop) {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.focus_window(); return; }
-        let attrs = Window::default_attributes().with_title(t("app.name")).with_inner_size(winit::dpi::LogicalSize::new(940.0, 640.0));
+        let icon = winit::window::Icon::from_rgba(crate::tray::icon_rgba_n(crate::tray::IconState::Idle, 64), 64, 64).ok();
+        let attrs = Window::default_attributes().with_title(t("app.name")).with_window_icon(icon).with_inner_size(winit::dpi::LogicalSize::new(880.0, 620.0)).with_min_inner_size(winit::dpi::LogicalSize::new(780.0, 540.0));
         let Ok(window) = el.create_window(attrs).map(Rc::new) else { return };
         let Ok(surface) = softbuffer::Surface::new(&self.sb, window.clone()) else { return };
         let egui_winit = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
@@ -68,7 +69,7 @@ impl Shell {
         w.egui_winit.handle_platform_output(&w.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         if let Ok(mut buf) = w.surface.buffer_mut() {
-            buf.fill(0xFF1B1B1F);
+            buf.fill(0xFF12151C);
             let mut r = BufferMutRef::new(bytemuck::cast_slice_mut(&mut buf), wd.get() as usize, ht.get() as usize);
             self.renderer.render(&mut r, &prims, &out.textures_delta, out.pixels_per_point);
             let _ = buf.present();

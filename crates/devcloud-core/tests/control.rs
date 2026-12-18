@@ -165,3 +165,18 @@ fn logs_never_carry_secrets() {
     assert_eq!(redact("mount smb://kim:hunter2@nas/share failed"), "mount smb://***@nas/share failed");
     assert_eq!(redact("retry password=hunter2 now"), "retry password=*** now");
 }
+
+#[test]
+fn probe_rejects_empty_and_overlapping_remote() {
+    let d = tempfile::tempdir().unwrap();
+    let (root, remote) = (d.path().join("dev"), d.path().join("arch"));
+    for p in [&root, &remote] { fs::create_dir_all(p).unwrap(); }
+    let mut cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: d.path().join("st"), idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: vec![], language: String::new() };
+    assert!(devcloud_core::control::probe(&cfg).is_ok());
+    cfg.remote_root = "".into();
+    assert!(devcloud_core::control::probe(&cfg).is_err(), "empty must not probe the current directory");
+    cfg.remote_root = root.join("inner"); fs::create_dir_all(&cfg.remote_root).unwrap();
+    assert!(devcloud_core::control::probe(&cfg).is_err(), "archive inside projects folder");
+    cfg.remote_root = d.path().join("missing");
+    assert!(devcloud_core::control::probe(&cfg).is_err(), "missing folder");
+}

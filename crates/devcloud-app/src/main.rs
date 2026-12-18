@@ -4,6 +4,7 @@ mod app;
 mod fonts;
 mod i18n;
 mod p6;
+mod theme;
 mod tray;
 mod ui;
 mod window;

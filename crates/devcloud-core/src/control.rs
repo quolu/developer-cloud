@@ -53,6 +53,14 @@ type AutostartFn = Box<dyn Fn(bool) -> Result<()> + Send + Sync>;
 
 /// Mounts the share if the config says how and it is not there, then writes/reads back/deletes a probe file. Needs no running engine (the setup wizard calls it).
 pub fn probe(cfg: &Config) -> Result<()> {
+    let bad = |m: &str| Err(crate::Error::Config(m.into()));
+    if cfg.remote_root.as_os_str().is_empty() { return bad("archive folder is empty"); }
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if !cfg.developer_root.as_os_str().is_empty() {
+        let (d, r) = (canon(&cfg.developer_root), canon(&cfg.remote_root));
+        if d.starts_with(&r) || r.starts_with(&d) { return bad("projects folder and archive folder must be separate folders (neither inside the other)"); }
+    }
+    if cfg.mount.is_none() && !cfg.remote_root.is_dir() { return bad("archive folder does not exist"); }
     if !cfg.remote_root.is_dir() { if let Some(m) = &cfg.mount { crate::mount::ensure(m)?; } }
     Core::test_remote(&cfg.remote_root)
 }

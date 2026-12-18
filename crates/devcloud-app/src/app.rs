@@ -20,6 +20,8 @@ struct Shared {
     snap: Mutex<Option<Snapshot>>,
     notices: Mutex<Vec<Notice>>,
     proxy: Mutex<Option<EventLoopProxy<UserEvent>>>,
+    /// Serializes language saves; each save reads the newest choice inside the lock, so the last pick always wins.
+    lang_save: Mutex<()>,
 }
 
 pub struct AppBackend { config_path: PathBuf, sh: Arc<Shared>, _lock: AppLock }
@@ -44,7 +46,7 @@ fn notice(label: &str, r: Response) -> Notice {
 impl AppBackend {
     pub fn new(config_path: PathBuf, lock: AppLock) -> Arc<Self> {
         devcloud_core::mount::set_password_provider(Box::new(|server, user| p6::get_smb_password(server, user)));
-        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None) });
+        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None), lang_save: Mutex::new(()) });
         let s2 = sh.clone();
         std::thread::spawn(move || pump(s2));
         Arc::new(Self { config_path, sh, _lock: lock })
@@ -147,8 +149,12 @@ impl Backend for AppBackend {
     fn set_language(&self, pref: &str) {
         i18n::set_language(pref);
         if let Some(e) = self.sh.engine() {
-            let (sh, cfg) = (self.sh.clone(), Config { language: i18n::preference(), ..e.current_config() });
-            std::thread::spawn(move || { let n = notice("language", e.handle(Request::SaveConfig { config: cfg })); if !n.ok { sh.push(n); } });
+            let sh = self.sh.clone();
+            std::thread::spawn(move || {
+                let _g = sh.lang_save.lock().unwrap_or_else(|p| p.into_inner());
+                let n = notice("language", e.handle(Request::SaveConfig { config: Config { language: i18n::preference(), ..e.current_config() } }));
+                if !n.ok { sh.push(n); }
+            });
         }
         self.sh.send(UserEvent::LanguageChanged);
     }
