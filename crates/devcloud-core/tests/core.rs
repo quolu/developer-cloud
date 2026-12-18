@@ -1,0 +1,243 @@
+#![cfg(unix)]
+use devcloud_core::{gate::MarkerGate, safety, Config, Core, Error};
+use std::{fs, os::unix::fs::{symlink, PermissionsExt}, path::Path, sync::Arc};
+use tempfile::TempDir;
+
+struct Env { _t: TempDir, root: std::path::PathBuf, remote: std::path::PathBuf, core: Arc<Core> }
+
+fn env(pins: &[&str]) -> Env {
+    let t = tempfile::tempdir().unwrap();
+    let (root, remote, st) = (t.path().join("Developer"), t.path().join("share"), t.path().join("state"));
+    for d in [&root, &remote] { fs::create_dir_all(d).unwrap(); }
+    let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: st, idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: pins.iter().map(|s| s.to_string()).collect() };
+    Env { core: Arc::new(Core::new(cfg, Arc::new(MarkerGate)).unwrap()), _t: t, root, remote }
+}
+
+fn make_project(root: &Path, name: &str) {
+    let p = root.join(name);
+    fs::create_dir_all(p.join("src/.git")).unwrap();
+    fs::write(p.join("src/a.txt"), "hello").unwrap();
+    fs::write(p.join("run.sh"), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(p.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    symlink("src/a.txt", p.join("link")).unwrap();
+    symlink("does-not-exist", p.join("dangling")).unwrap();
+    fs::create_dir_all(p.join("App.app/Contents")).unwrap();
+    fs::write(p.join("App.app/Contents/Info.plist"), "x").unwrap();
+}
+
+fn remote_files(r: &Path) -> Vec<String> { let mut v: Vec<_> = fs::read_dir(r).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect(); v.sort(); v }
+
+#[test]
+fn evict_then_hydrate_restores_native_folder() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    assert!(e.root.join("p1/.devcloud-stub").exists() && !e.root.join("p1/src").exists());
+    assert!(e.core.hydrate("p1").unwrap());
+    let p = e.root.join("p1");
+    assert_eq!(fs::read_to_string(p.join("src/a.txt")).unwrap(), "hello");
+    assert_eq!(fs::read_link(p.join("link")).unwrap(), Path::new("src/a.txt"));
+    assert_eq!(fs::read_link(p.join("dangling")).unwrap(), Path::new("does-not-exist"));
+    assert_eq!(fs::metadata(p.join("run.sh")).unwrap().permissions().mode() & 0o777, 0o755);
+    assert!(p.join("App.app/Contents/Info.plist").exists() && !p.join(".devcloud-stub").exists());
+    assert!(!e.root.join(".devcloud-staging/p1.tmp").exists());
+}
+
+#[test]
+fn single_latest_copy_only() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.mirror_if_dirty("p1").unwrap());
+    assert!(!e.core.mirror_if_dirty("p1").unwrap(), "clean folder is not re-archived");
+    fs::write(e.root.join("p1/src/a.txt"), "changed content").unwrap();
+    assert!(e.core.mirror_if_dirty("p1").unwrap());
+    assert_eq!(remote_files(&e.remote), ["p1.meta.json", "p1.tar.zst"]);
+}
+
+#[test]
+fn leftover_tmp_is_swept_and_never_live() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    fs::write(e.remote.join("p1.tar.zst.tmp"), "junk").unwrap();
+    fs::write(e.remote.join("p1.meta.json.tmp"), "junk").unwrap();
+    e.core.mirror_if_dirty("p1").unwrap();
+    assert_eq!(remote_files(&e.remote), ["p1.meta.json", "p1.tar.zst"]);
+}
+
+#[test]
+fn corrupt_archive_is_rejected_and_nothing_activated() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.evict_at("p1", u64::MAX / 2).unwrap();
+    let a = e.remote.join("p1.tar.zst");
+    let mut b = fs::read(&a).unwrap();
+    let n = b.len() / 2;
+    b[n] ^= 0xff;
+    fs::write(&a, b).unwrap();
+    assert!(e.core.hydrate("p1").is_err());
+    assert!(e.root.join("p1/.devcloud-stub").exists(), "stub stays, no partial folder");
+    assert!(!e.root.join(".devcloud-staging/p1.tmp").exists());
+}
+
+#[test]
+fn not_idle_and_pinned_are_never_evicted() {
+    let e = env(&["p2"]);
+    make_project(&e.root, "p1");
+    make_project(&e.root, "p2");
+    e.core.mark_active("p1").unwrap();
+    assert!(!e.core.evict_if_eligible("p1").unwrap(), "idle < threshold");
+    assert!(matches!(e.core.evict_at("p2", u64::MAX / 2), Err(Error::Unsafe { .. })));
+    assert!(e.root.join("p2/src/a.txt").exists());
+    e.core.pin("p1").unwrap();
+    assert!(!e.core.evict_at("p1", u64::MAX / 2).unwrap());
+}
+
+#[test]
+fn unreachable_remote_fails_fast_and_keeps_local_body() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    fs::remove_dir_all(&e.remote).unwrap();
+    assert!(matches!(e.core.evict_at("p1", u64::MAX / 2), Err(Error::RemoteUnreachable(_))));
+    assert!(e.root.join("p1/src/a.txt").exists());
+}
+
+#[test]
+fn external_worktree_pins_until_worktree_is_gone() {
+    let e = env(&[]);
+    make_project(&e.root, "base");
+    let wt = e._t.path().join("elsewhere/wt");
+    fs::create_dir_all(&wt).unwrap();
+    fs::write(wt.join(".git"), "gitdir: x").unwrap();
+    let meta = e.root.join("base/.git/worktrees/wt");
+    fs::create_dir_all(&meta).unwrap();
+    fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+    assert!(safety::external_worktree(&e.root.join("base")).is_some());
+    assert!(matches!(e.core.evict_at("base", u64::MAX / 2), Err(Error::Unsafe { .. })));
+    fs::remove_dir_all(&wt).unwrap();
+    assert!(e.core.evict_at("base", u64::MAX / 2).unwrap(), "stale worktree entry no longer pins");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn process_cwd_inside_blocks_eviction() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    let mut child = std::process::Command::new("sleep").arg("30").current_dir(e.root.join("p1/src")).spawn().unwrap();
+    let r = e.core.evict_at("p1", u64::MAX / 2);
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(matches!(r, Err(Error::Unsafe { .. })));
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+}
+
+#[test]
+fn concurrent_hydrate_extracts_once() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.evict_at("p1", u64::MAX / 2).unwrap();
+    let hs: Vec<_> = (0..6).map(|_| { let c = e.core.clone(); std::thread::spawn(move || c.hydrate("p1").unwrap()) }).collect();
+    let did: usize = hs.into_iter().map(|h| h.join().unwrap() as usize).sum();
+    assert_eq!(did, 1);
+    assert!(e.root.join("p1/src/a.txt").exists());
+}
+
+#[test]
+fn restart_recovers_half_finished_eviction() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.evict_at("p1", u64::MAX / 2).unwrap();
+    fs::create_dir_all(e.root.join(".devcloud-staging/p1.tmp")).unwrap();
+    let cfg = e.core.cfg.clone();
+    let c2 = Core::new(cfg, Arc::new(MarkerGate)).unwrap();
+    assert!(!e.root.join(".devcloud-staging/p1.tmp").exists());
+    assert!(c2.hydrate("p1").unwrap());
+}
+
+#[test]
+fn editing_a_local_project_restarts_its_idle_window() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    let t = devcloud_core::core::now();
+    e.core.status().unwrap();
+    let f = fs::File::options().write(true).open(e.root.join("p1/src/a.txt")).unwrap();
+    f.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(t + 100)).unwrap(); // edited "at t+100"
+    assert!(!e.core.evict_at("p1", t + 150).unwrap(), "idle only 50s since the edit");
+    assert_eq!(e.core.status().unwrap()[0].last_active, t + 100);
+    assert!(e.core.evict_at("p1", t + 201).unwrap(), "idle window after the edit has passed");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn busy_rejection_restarts_the_idle_window() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.status().unwrap();
+    rusqlite::Connection::open(e._t.path().join("state/state.sqlite")).unwrap().execute("UPDATE projects SET last_active=1000", []).unwrap(); // idle for ages
+    let t = devcloud_core::core::now();
+    let mut child = std::process::Command::new("sleep").arg("30").current_dir(e.root.join("p1/src")).spawn().unwrap();
+    let r = e.core.evict_if_eligible("p1");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(matches!(r, Err(Error::Unsafe { .. })));
+    assert!(e.core.status().unwrap()[0].last_active >= t, "busy rejection touched last_active");
+    assert!(!e.core.evict_if_eligible("p1").unwrap(), "closing the process does not evict at once");
+}
+
+#[test]
+fn first_seen_project_is_seeded_from_tree_mtime() {
+    let e = env(&[]); // idle_secs = 100
+    for n in ["old", "fresh"] { fs::create_dir_all(e.root.join(n).join("src")).unwrap(); fs::write(e.root.join(n).join("src/a.txt"), "x").unwrap(); }
+    let t = std::time::SystemTime::now() - std::time::Duration::from_secs(10_000);
+    for p in ["old/src/a.txt", "old/src", "old"] { fs::File::open(e.root.join(p)).unwrap().set_modified(t).unwrap(); }
+    let errs = e.core.cycle().unwrap();
+    assert!(errs.is_empty(), "{errs:?}");
+    let st = |n: &str| format!("{:?}", e.core.status().unwrap().into_iter().find(|r| r.name == n).unwrap().state);
+    assert_eq!(st("fresh"), "Local");
+    assert_eq!(st("old"), "Evicted");
+}
+
+fn set_state(e: &Env, p: &str, s: &str) {
+    let c = rusqlite::Connection::open(e.core.cfg.state_dir.join("state.sqlite")).unwrap();
+    c.execute("UPDATE projects SET state=?2 WHERE name=?1", [p, s]).unwrap();
+}
+
+#[test]
+fn hydrating_with_empty_unmounted_dir_recovers_to_evicted_never_local() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    set_state(&e, "p1", "HYDRATING");
+    fs::remove_file(e.root.join("p1/.devcloud-stub")).unwrap(); // stub mount gone: plain empty dir on disk
+    let c = Core::new(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Evicted");
+    assert!(e.root.join("p1/.devcloud-stub").exists());
+}
+
+#[test]
+fn offline_status_does_not_sweep_staging_or_flip_rows() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    set_state(&e, "p1", "HYDRATING");
+    let tmp = e.core.cfg.staging_dir().join("p1.tmp/src");
+    fs::create_dir_all(&tmp).unwrap();
+    let off = Core::offline(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    assert_eq!(format!("{:?}", off.status().unwrap()[0].state), "Hydrating");
+    assert!(tmp.exists(), "status must not sweep .devcloud-staging/*.tmp");
+}
+
+#[test]
+fn evicting_with_intact_aside_body_restores_local_dir() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.status().unwrap(); // registers the row
+    set_state(&e, "p1", "EVICTING");
+    let aside = e.core.cfg.staging_dir().join("p1.evict.tmp");
+    fs::create_dir_all(e.core.cfg.staging_dir()).unwrap();
+    fs::rename(e.root.join("p1"), &aside).unwrap();
+    fs::create_dir(e.root.join("p1")).unwrap(); // empty dir where the stub failed to mount
+    let c = Core::new(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+    assert!(!aside.exists());
+}

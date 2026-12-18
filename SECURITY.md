@@ -1,0 +1,15 @@
+# Security policy
+
+## Reporting
+Please report vulnerabilities privately through GitHub: **Security → Report a vulnerability** on this repository. Do not open a public issue for a security problem. You will get an answer within a few days.
+
+## What matters most here
+- **Data loss**: any path where a local folder is deleted or overwritten without a verified archive, or an archive overwritten by an empty folder.
+- **Secret exposure**: passwords for network shares must only ever be in the OS secret store, never in config files, `state.sqlite`, command lines or logs.
+- **Local privilege boundaries**: the control socket (`<state_dir>/control.sock`, mode 0600; on Windows loopback TCP guarded by a random token in a user-private file) must be reachable only by the same OS user.
+
+## Known limits
+- The Windows control channel uses a token file instead of a named pipe with a user-SID ACL.
+- Windows in-use detection does not see handles opened with `FILE_SHARE_DELETE`.
+
+Supported: the latest release.

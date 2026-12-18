@@ -1,0 +1,52 @@
+name: CI
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: always }
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: No private names, addresses or secrets in tracked files
+        env: { LEAK_PATTERNS: "${{ vars.LEAK_PATTERNS }}" }
+        run: sh scripts/check-leaks.sh
+      - name: Every dependency is permissively licensed (no GPL/AGPL-only crates)
+        run: python3 scripts/check-licenses.py
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+      - run: sh packaging/linux/package.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-package, path: dist/*.tar.gz }
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # gate-linux (FUSE) does not build here, so the workspace is selected crate by crate
+      - run: cargo test --locked -p devcloud-core -p gate-macos -p devcloud -p devcloud-app
+      - run: sh packaging/macos/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: macos-app, path: dist }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p devcloud-core -p gate-windows -p devcloud -p devcloud-app
+      - run: powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-package, path: dist/*.zip }

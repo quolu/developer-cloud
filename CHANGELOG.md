@@ -1,0 +1,16 @@
+# Changelog
+
+## 2.0.0
+- **Desktop app** for Linux, macOS and Windows: tray / menu bar icon, first-run setup wizard (folder pickers, SMB share with *Test connection*, idle rules), dashboard (freed space, pin / evict now / restore now / open folder, pause), settings with a safe projects-folder switch, redacted activity log. The window exists only while open.
+- **Control port**: one local socket for the app and the CLI; `devcloud` now talks to the running daemon and falls back to the files when none runs. New commands `hydrate`, `pause`, `resume`, `stop`.
+- **Config**: atomic save, hot reload of idle time, compression level, archive folder, pins; per-user default location (v1 `~/.config/devcloud/config.toml` is still found). Password storage in the OS secret store.
+- Pause stops only background eviction; restoring on open is never blocked.
+- Single-instance lock; a second launch raises the first window.
+- macOS: native process inspection instead of `lsof` (no more stalls on mounted stubs), bounded unmount, `Connection: close` after restore.
+- Linux: stale FUSE mounts left by a killed daemon are detached at start.
+- Crash recovery never treats an empty folder as a whole project; an interrupted eviction gets its body back.
+- Windows: `svchost.exe` joins the default list of background programs that do not trigger a restore.
+- First sighting of a project seeds its idle time from the newest file time, so stale projects are evicted right away.
+
+## Before 2.0
+- Headless daemon with the three OS gates (FUSE, WebDAV, Cloud Filter), single-latest-copy `tar.zst` archives with SHA-256 verification, safety guard (pins, worktrees, open handles), crash recovery.

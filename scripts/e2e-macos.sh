@@ -1,0 +1,23 @@
+#!/bin/sh
+# Real Core + MacGate end to end on macOS (rootless, temp dir). DEVCLOUD_BIN=<devcloud binary>
+set -eu
+BIN=${DEVCLOUD_BIN:?}; CLI=$BIN
+T=$(mktemp -d); trap 'kill $PID 2>/dev/null; umount -f "$T/Developer/p" 2>/dev/null; rm -rf "$T"' EXIT
+mkdir -p "$T/Developer/p/sub" "$T/share" "$T/state"
+echo hello > "$T/Developer/p/sub/a.txt"; ln -s sub/a.txt "$T/Developer/p/link"; printf '#!/bin/sh\n' > "$T/Developer/p/run.sh"; chmod 755 "$T/Developer/p/run.sh"; git -C "$T/Developer/p" init -q
+printf 'developer_root="%s/Developer"\nremote_root="%s/share"\nstate_dir="%s/state"\nidle_secs=0\n' "$T" "$T" "$T" > "$T/config.toml"
+# A project created seconds ago still has fresh FS events that watchers (mds, git UIs) act on by stat-ing it, which restores a just-mounted
+# stub. Real evictions follow >=24h of inactivity, so age the project first.
+sleep ${AGE:-30}
+DEVCLOUD_TRACE=1 "$BIN" "$T/config.toml" serve --evict-now p >"$T/out.log" 2>"$T/err.log" & PID=$!
+i=0; while ! grep -q ready "$T/out.log" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.2; i=$((i+1)); done
+TS(){ python3 -c "import time;t=time.time();print('%d.%03d'%(t%1000,(t*1000)%1000))"; }
+echo "script t0=$(TS)"
+echo "[0] evicted + stub mounted: $(grep -c 'evicted: Ok(true)' "$T/out.log") stub mounts=$(mount | grep -c "Developer/p"); archive files: $(ls "$T/share" | tr '\n' ' ')"
+echo "ls start $(TS)"; ls -l "$T/Developer" >/dev/null; echo "ls end $(TS)"; echo "[1] parent ls: staging dirs=$(ls -A "$T/Developer/.devcloud-staging" 2>/dev/null | wc -l) (expect 0)"
+S=$(date +%s); echo "cat at $(date +%S).$(python3 -c "import time;print(int(time.time()*1000)%1000)")" ; [ "$(cat "$T/Developer/p/sub/a.txt")" = hello ] && echo "[2] child read PASS ($(( $(date +%s)-S ))s)"
+sleep 1
+echo "[3] webdav mounts after (expect 0): $(mount | grep -c "Developer/p")"
+[ "$(readlink "$T/Developer/p/link")" = sub/a.txt ] && [ -x "$T/Developer/p/run.sh" ] && git -C "$T/Developer/p" status --porcelain >/dev/null && echo "[4] symlink/exec/git PASS"
+[ -z "$CLI" ] || { echo "[5] state:"; "$CLI" "$T/config.toml" status; }
+echo "=== trace ==="; cat "$T/err.log"

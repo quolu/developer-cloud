@@ -1,0 +1,11 @@
+# systemd --user: install to ~/.config/systemd/user/devcloud.service, then: systemctl --user enable --now devcloud
+[Unit]
+Description=Developer Cloud daemon
+
+[Service]
+ExecStart=%h/.local/bin/devcloud %h/.config/devcloud/config.toml serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

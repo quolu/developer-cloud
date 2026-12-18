@@ -1,0 +1,38 @@
+[package]
+name = "devcloud-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Developer Cloud desktop app: tray / menu bar icon, setup wizard, dashboard"
+
+[[bin]]
+name = "devcloud-app"
+path = "src/main.rs"
+
+[dependencies]
+devcloud-core = { path = "../devcloud-core" }
+devcloud = { path = "../devcloud" }
+serde_json = "1"
+egui = { version = "0.34", default-features = true }
+egui-winit = { version = "0.34", default-features = false, features = ["x11", "wayland"] }
+egui_software_backend = { version = "0.0.3", default-features = false, features = ["std", "winit"] }
+winit = { version = "0.30", default-features = false, features = ["x11", "wayland", "rwh_06"] }
+softbuffer = { version = "0.4", default-features = false, features = ["x11", "wayland"] }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+keyring = "4.2"
+bytemuck = "1"
+png = "0.17"
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3.9", default-features = false, features = ["blocking", "async-io"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_Security_Credentials", "Win32_Foundation"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3"

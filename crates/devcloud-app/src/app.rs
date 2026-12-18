@@ -1,0 +1,178 @@
+//! Glue: the engine (devcloud-core + OS gate) behind the UI's Backend trait, the tray status pump, and first-run setup.
+use crate::p6;
+use crate::tray::{IconState, TrayStatus};
+use crate::ui::{Backend, Notice};
+use crate::window::UserEvent;
+use devcloud_core::config::{default_state_dir, Config};
+use devcloud_core::control::{Engine, Request, Response};
+use devcloud_core::core::{DaemonState, Snapshot};
+use devcloud_core::events::Event;
+use devcloud_core::lock::AppLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use winit::event_loop::EventLoopProxy;
+
+/// State shared with the worker threads (they hold an Arc, never a reference to the backend).
+struct Shared {
+    engine: Mutex<Option<Arc<Engine>>>,
+    snap: Mutex<Option<Snapshot>>,
+    notices: Mutex<Vec<Notice>>,
+    proxy: Mutex<Option<EventLoopProxy<UserEvent>>>,
+}
+
+pub struct AppBackend { config_path: PathBuf, sh: Arc<Shared>, _lock: AppLock }
+
+impl Shared {
+    fn send(&self, e: UserEvent) { if let Some(p) = &*self.proxy.lock().unwrap() { let _ = p.send_event(e); } }
+    fn push(&self, n: Notice) { self.notices.lock().unwrap().push(n); self.send(UserEvent::Wake); }
+    fn engine(&self) -> Option<Arc<Engine>> { self.engine.lock().unwrap().clone() }
+    fn set_engine(&self, e: Arc<Engine>) {
+        *self.engine.lock().unwrap() = Some(e.clone());
+        std::thread::spawn(move || { let _ = devcloud_runtime::run_cycles(&e); });
+        self.send(UserEvent::Wake);
+    }
+}
+
+fn gib(b: u64) -> String { format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64) }
+
+fn notice(label: &str, r: Response) -> Notice {
+    Notice { label: label.into(), ok: r.ok, code: r.code, message: if r.ok { r.data.map(|d| d.to_string()).unwrap_or_default() } else { r.error.unwrap_or_default() } }
+}
+
+impl AppBackend {
+    pub fn new(config_path: PathBuf, lock: AppLock) -> Arc<Self> {
+        devcloud_core::mount::set_password_provider(Box::new(|server, user| p6::get_smb_password(server, user)));
+        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None) });
+        let s2 = sh.clone();
+        std::thread::spawn(move || pump(s2));
+        Arc::new(Self { config_path, sh, _lock: lock })
+    }
+
+    pub fn set_proxy(&self, p: EventLoopProxy<UserEvent>) { *self.sh.proxy.lock().unwrap() = Some(p); }
+    pub fn is_configured(&self) -> bool { self.sh.engine().is_some() }
+
+    /// Builds the OS gate + Core and runs the lifecycle loop on its own thread. Errors surface as a "start" notice.
+    pub fn start(&self, cfg: Config) {
+        let (sh, path) = (self.sh.clone(), self.config_path.clone());
+        std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path) {
+            Ok(e) => sh.set_engine(e),
+            Err(e) => sh.push(Notice { label: "start".into(), ok: false, code: None, message: format!("Could not start: {e}") }),
+        });
+    }
+
+    pub fn shutdown(&self) { if let Some(e) = self.sh.engine() { e.handle(Request::Shutdown); } }
+
+    pub fn toggle_pause(&self) {
+        if let Some(e) = self.sh.engine() { let p = e.core.paused(); e.handle(Request::SetPaused { paused: !p }); }
+    }
+}
+
+fn status(sh: &Shared) -> TrayStatus {
+    match &*sh.snap.lock().unwrap() {
+        None => TrayStatus { icon: IconState::Setup, title: "Developer Cloud: setup needed".into(), lines: vec![], paused: false },
+        Some(s) => {
+            let ev = s.projects.iter().filter(|p| p.state == "EVICTED").count();
+            let (icon, word) = match s.state { DaemonState::Online => (IconState::Idle, "Online"), DaemonState::Offline => (IconState::Offline, "Offline"), DaemonState::Paused => (IconState::Paused, "Paused") };
+            TrayStatus { icon, title: format!("Developer Cloud: {word}"), lines: vec![format!("{} freed on this disk", gib(s.freed_bytes)), format!("{ev} on archive, {} local", s.projects.len() - ev)], paused: s.paused }
+        }
+    }
+}
+
+/// Refreshes the cached snapshot and the tray on every engine event and at least every 3 s.
+fn pump(sh: Arc<Shared>) {
+    let mut sub: Option<std::sync::mpsc::Receiver<Event>> = None;
+    loop {
+        let Some(e) = sh.engine() else { sh.send(UserEvent::Status(status(&sh))); std::thread::sleep(Duration::from_millis(500)); continue };
+        let rx = sub.get_or_insert_with(|| e.core.events.subscribe());
+        if let Ok(s) = e.core.snapshot() { *sh.snap.lock().unwrap() = Some(s); }
+        sh.send(UserEvent::Status(status(&sh)));
+        if let Ok(Event::ShowDashboard) = rx.recv_timeout(Duration::from_secs(3)) { sh.send(UserEvent::Show); }
+        while rx.try_recv().is_ok() {}
+    }
+}
+
+impl Backend for AppBackend {
+    fn configured(&self) -> bool { self.is_configured() }
+    fn snapshot(&self) -> Option<Snapshot> { self.sh.snap.lock().unwrap().clone() }
+    fn config(&self) -> Option<Config> { self.sh.engine().map(|e| e.current_config()) }
+    fn logs(&self) -> Vec<String> { self.sh.engine().map(|e| e.core.events.logs()).unwrap_or_default() }
+
+    fn request(&self, label: &str, req: Request) {
+        let Some(e) = self.sh.engine() else { return };
+        let (label, sh) = (label.to_string(), self.sh.clone());
+        std::thread::spawn(move || { let n = notice(&label, e.handle(req)); sh.push(n); });
+    }
+
+    fn probe(&self, cfg: Config) {
+        let sh = self.sh.clone();
+        std::thread::spawn(move || {
+            let r = devcloud_core::control::probe(&cfg);
+            sh.push(Notice { label: "probe".into(), ok: r.is_ok(), code: None, message: r.err().map(|e| e.to_string()).unwrap_or_default() });
+        });
+    }
+
+    fn finish_setup(&self, mut cfg: Config, smb_password: Option<String>) {
+        let (sh, path) = (self.sh.clone(), self.config_path.clone());
+        std::thread::spawn(move || {
+            let done = |ok: bool, m: String| sh.push(Notice { label: "setup".into(), ok, code: None, message: m });
+            let Some(sd) = default_state_dir() else { return done(false, "cannot find a per-user data folder".into()) };
+            cfg.state_dir = sd;
+            if let Err(e) = cfg.validate() { return done(false, e.to_string()); }
+            if let (Some(pw), Some(m)) = (&smb_password, &cfg.mount) {
+                let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.to_string(), rest.split('/').next().unwrap_or("").to_string()));
+                let Some((user, host)) = r else { return done(false, "share address is incomplete".into()) };
+                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return done(false, e); }
+            }
+            if let Err(e) = cfg.save_atomic(&path) { return done(false, e.to_string()); }
+            match devcloud_runtime::start_engine(cfg, path) {
+                Ok(e) => { sh.set_engine(e); done(true, String::new()) }
+                Err(e) => done(false, format!("Could not start: {e}")),
+            }
+        });
+    }
+
+    fn take_notices(&self) -> Vec<Notice> { std::mem::take(&mut *self.sh.notices.lock().unwrap()) }
+    fn pick_folder(&self, initial: Option<&Path>) -> Option<PathBuf> { p6::pick_folder(initial) }
+    fn open_folder(&self, path: &Path) { p6::open_in_file_manager(path) }
+    fn autostart_enabled(&self) -> bool { p6::is_autostart_enabled() }
+    fn set_autostart(&self, on: bool) -> Result<(), String> { p6::set_autostart(on) }
+    fn has_smb_password(&self, s: &str, u: &str) -> bool { p6::has_smb_password(s, u) }
+    fn store_smb_password(&self, s: &str, u: &str, pw: &str) -> Result<(), String> { p6::store_smb_password(s, u, pw) }
+    fn delete_smb_password(&self, s: &str, u: &str) -> Result<(), String> { p6::delete_smb_password(s, u) }
+    fn relaunch(&self) {
+        if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).arg("--relaunch").spawn(); }
+        self.sh.send(UserEvent::Quit);
+    }
+    fn now(&self) -> u64 { devcloud_core::core::now() }
+    fn default_developer_root(&self) -> Option<PathBuf> { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("Developer")).filter(|p| p.is_dir()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The real engine behind the real Backend: start from a config, see the project in the snapshot, pin it over P5, get the answer as a notice.
+    #[test]
+    fn backend_starts_engine_and_serves_requests() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
+        for d in [root.join("proj"), remote.clone()] { std::fs::create_dir_all(d).unwrap(); }
+        let cfg = Config { developer_root: root, remote_root: remote, state_dir: sd.clone(), idle_secs: 3600, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![] };
+        let cp = t.path().join("config.toml");
+        cfg.save_atomic(&cp).unwrap();
+        let be = AppBackend::new(cp, AppLock::acquire(&sd).unwrap().unwrap());
+        assert!(!be.configured());
+        be.start(cfg);
+        let wait = |f: &dyn Fn() -> bool| { for _ in 0..100 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false };
+        assert!(wait(&|| be.configured()), "engine starts");
+        assert!(wait(&|| be.snapshot().map_or(false, |s| s.projects.iter().any(|p| p.name == "proj"))), "snapshot lists the project");
+        be.request("pin", Request::Pin { project: "proj".into() });
+        assert!(wait(&|| { let n = be.take_notices(); n.iter().any(|n| n.label == "pin" && n.ok) }));
+        be.request("save", Request::SaveConfig { config: Config { idle_secs: 7200, ..be.config().unwrap() } });
+        assert!(wait(&|| be.take_notices().iter().any(|n| n.label == "save" && n.ok && n.message.contains("false"))));
+        assert_eq!(be.config().unwrap().idle_secs, 7200);
+        assert!(devcloud_core::control::Client::connect(&sd).unwrap().call(&Request::Ping).unwrap().ok, "the CLI reaches the app's engine");
+        be.shutdown();
+    }
+}

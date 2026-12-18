@@ -1,0 +1,53 @@
+//! ActivityTracker: own SQLite DB, independent of OS atime.
+use crate::Result;
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State { Local, Mirroring, Evicting, Evicted, Hydrating }
+impl State {
+    pub fn as_str(self) -> &'static str { self.s() }
+    fn s(self) -> &'static str { match self { State::Local => "LOCAL", State::Mirroring => "MIRRORING", State::Evicting => "EVICTING", State::Evicted => "EVICTED", State::Hydrating => "HYDRATING" } }
+    fn p(s: &str) -> State { match s { "MIRRORING" => State::Mirroring, "EVICTING" => State::Evicting, "EVICTED" => State::Evicted, "HYDRATING" => State::Hydrating, _ => State::Local } }
+}
+
+#[derive(Debug, Clone)]
+pub struct Row { pub name: String, pub state: State, pub last_active: u64, pub pinned: bool, pub fingerprint: String, pub remote_sha: String }
+
+pub struct Activity(Connection);
+
+impl Activity {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
+        let c = Connection::open(path)?;
+        c.execute_batch("CREATE TABLE IF NOT EXISTS projects(name TEXT PRIMARY KEY, state TEXT NOT NULL, last_active INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, fingerprint TEXT NOT NULL DEFAULT '', remote_sha TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);")?;
+        Ok(Self(c))
+    }
+    pub fn get(&self, n: &str) -> Result<Option<Row>> {
+        Ok(self.0.query_row("SELECT name,state,last_active,pinned,fingerprint,remote_sha FROM projects WHERE name=?1", [n], |r| Ok(Row {
+            name: r.get(0)?, state: State::p(&r.get::<_, String>(1)?), last_active: r.get::<_, i64>(2)? as u64, pinned: r.get::<_, i64>(3)? != 0, fingerprint: r.get(4)?, remote_sha: r.get(5)?,
+        })).optional()?)
+    }
+    pub fn list(&self) -> Result<Vec<Row>> {
+        let mut st = self.0.prepare("SELECT name FROM projects ORDER BY name")?;
+        let names: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+        names.iter().map(|n| Ok(self.get(n)?.unwrap())).collect()
+    }
+    /// Insert as LOCAL (first seen = active now) if unknown.
+    pub fn ensure(&self, n: &str, now: u64) -> Result<Row> {
+        self.0.execute("INSERT OR IGNORE INTO projects(name,state,last_active) VALUES(?1,'LOCAL',?2)", params![n, now as i64])?;
+        Ok(self.get(n)?.unwrap())
+    }
+    pub fn touch(&self, n: &str, now: u64) -> Result<()> {
+        self.ensure(n, now)?;
+        self.0.execute("UPDATE projects SET last_active=?2 WHERE name=?1", params![n, now as i64])?;
+        Ok(())
+    }
+    pub fn set_state(&self, n: &str, s: State) -> Result<()> { self.0.execute("UPDATE projects SET state=?2 WHERE name=?1", params![n, s.s()])?; Ok(()) }
+    pub fn set_mirror(&self, n: &str, fp: &str, sha: &str) -> Result<()> { self.0.execute("UPDATE projects SET fingerprint=?2, remote_sha=?3 WHERE name=?1", params![n, fp, sha])?; Ok(()) }
+    pub fn set_pinned(&self, n: &str, on: bool, now: u64) -> Result<()> { self.ensure(n, now)?; self.0.execute("UPDATE projects SET pinned=?2 WHERE name=?1", params![n, on as i64])?; Ok(()) }
+    /// User preference that survives restarts (e.g. `paused`).
+    pub fn meta(&self, k: &str) -> Result<Option<String>> { Ok(self.0.query_row("SELECT v FROM meta WHERE k=?1", [k], |r| r.get(0)).optional()?) }
+    pub fn set_meta(&self, k: &str, v: &str) -> Result<()> { self.0.execute("INSERT INTO meta(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=?2", params![k, v])?; Ok(()) }
+}

@@ -1,0 +1,13 @@
+# Copy to your config location and edit. Everything site-specific lives here, never in the source.
+developer_root = "/home/me/Developer"          # folder whose top-level directories are managed (Windows: 'C:\Users\me\Developer')
+remote_root    = "/mnt/nas/developer-cloud/myhost"  # a mounted share dir or UNC path; see docs/storage.md
+state_dir      = "/home/me/.local/share/devcloud"   # activity DB + locks
+idle_secs      = 86400                          # evict after this much inactivity
+zstd_level     = 3
+pins           = ["important-daemon", "dotfiles"]   # never evicted
+# Optional automatic remount (credentials come from the OS store, see docs/storage.md). Windows needs none (UNC path).
+# [mount]
+# share_url  = "smb://svc-user@nas.example/devcloud"
+# mountpoint = "/Users/me/.devcloud/share"      # macOS only
+# Windows only: image names that never trigger a restore (default list is used when empty)
+# scanner_images = ["searchindexer.exe", "msmpeng.exe", "svchost.exe"]

@@ -1,0 +1,318 @@
+//! DevCloudCore (Port P2): hydrate / mirror_if_dirty / evict_if_eligible / status / pin / unpin.
+use crate::activity::{Activity, Row, State};
+use crate::archive::{self, Meta};
+use crate::config::{Config, MountConfig};
+use crate::events::{Event, EventBus};
+use crate::gate::{staged_path, OsTransparentGate};
+use crate::safety::SafetyGuard;
+use crate::{Error, Result};
+use std::fs::{self, File};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// An empty folder is never a whole project: after a crash it is an unmounted stub whose archive is the only copy.
+fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|mut r| r.next().is_none()).unwrap_or(false) }
+
+pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
+
+/// Settings that change while the daemon runs (Settings > Save). Everything else in `cfg` needs a restart (see control::Engine::save_config).
+#[derive(Clone)]
+pub struct Hot { pub idle_secs: u64, pub zstd_level: i32, pub remote_root: PathBuf, pub mount: Option<MountConfig> }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum DaemonState { Online, Offline, Paused }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectInfo { pub name: String, pub state: String, pub last_active: u64, pub pinned: bool }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Snapshot { pub state: DaemonState, pub paused: bool, pub freed_bytes: u64, pub remote_bytes: u64, pub projects: Vec<ProjectInfo> }
+
+pub struct Core {
+    /// Startup config. Hot-reloadable fields are read through `hot()`, not from here.
+    pub cfg: Config,
+    pub events: EventBus,
+    db: Mutex<Activity>,
+    gate: Arc<dyn OsTransparentGate>,
+    guard: RwLock<SafetyGuard>,
+    hot: RwLock<Hot>,
+    online: AtomicBool,
+    /// (when, freed_bytes, remote_bytes): sizes come from the remote meta files, so they are cached.
+    sizes: Mutex<Option<(std::time::Instant, u64, u64)>>,
+}
+
+/// Held for the whole hydrate/mirror/evict of one project. flock/LockFileEx locks are per open handle, so this
+/// also excludes other threads of this process, not only other processes.
+#[allow(dead_code)] // the File is held only for its lock
+struct Flight(File);
+
+impl Core {
+    /// The daemon's Core: settles half-finished transitions first (only the daemon owns the real gate and the staging folders).
+    pub fn new(cfg: Config, gate: Arc<dyn OsTransparentGate>) -> Result<Self> {
+        let c = Self::offline(cfg, gate)?;
+        c.recover()?;
+        Ok(c)
+    }
+
+    /// For one-shot CLI commands: no recover(), so a status/pin call can never sweep staging or flip another run's HYDRATING/EVICTING rows.
+    pub fn offline(cfg: Config, gate: Arc<dyn OsTransparentGate>) -> Result<Self> {
+        fs::create_dir_all(cfg.state_dir.join("locks"))?;
+        let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
+        let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
+        let hot = RwLock::new(Hot { idle_secs: cfg.idle_secs, zstd_level: cfg.zstd_level, remote_root: cfg.remote_root.clone(), mount: cfg.mount.clone() });
+        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), sizes: Mutex::new(None) })
+    }
+
+    pub fn hot(&self) -> Hot { self.hot.read().unwrap().clone() }
+    pub fn remote_root(&self) -> PathBuf { self.hot.read().unwrap().remote_root.clone() }
+
+    /// Applies the hot-reloadable part of a saved config (pins, idle window, zstd level, remote folder, mount) without touching mounted stubs.
+    pub fn reload_config(&self, new: &Config) {
+        *self.hot.write().unwrap() = Hot { idle_secs: new.idle_secs, zstd_level: new.zstd_level, remote_root: new.remote_root.clone(), mount: new.mount.clone() };
+        *self.guard.write().unwrap() = SafetyGuard::new(&new.pins);
+        *self.sizes.lock().unwrap() = None;
+        self.events.emit(Event::ConfigUpdated);
+    }
+
+    /// Persisted user preference: pause stops only background eviction (cycle). Hydration never looks at it.
+    pub fn paused(&self) -> bool { self.db().meta("paused").ok().flatten().as_deref() == Some("1") }
+    pub fn set_paused(&self, p: bool) -> Result<()> {
+        self.db().set_meta("paused", if p { "1" } else { "0" })?;
+        self.events.emit(Event::PausedChanged { paused: p });
+        Ok(())
+    }
+
+    fn set_state(&self, project: &str, s: State) -> Result<()> {
+        self.db().set_state(project, s)?;
+        *self.sizes.lock().unwrap() = None; // archive sizes change with every transition
+        self.events.emit(Event::ProjectStateChanged { project: project.into(), state: s.as_str().into() });
+        Ok(())
+    }
+
+    /// Re-probes the remote folder (bounded, 5s) and remembers the answer for snapshot().
+    pub fn refresh_online(&self) -> bool { let up = self.remote_up().is_ok(); self.online.store(up, Ordering::Relaxed); up }
+
+    pub fn daemon_state(&self) -> DaemonState {
+        if self.paused() { DaemonState::Paused } else if self.online.load(Ordering::Relaxed) { DaemonState::Online } else { DaemonState::Offline }
+    }
+
+    /// Everything the tray and dashboard draw. Never blocks on the remote: sizes are cached (30s) and read only while the remote is known to be up.
+    pub fn snapshot(&self) -> Result<Snapshot> {
+        let rows = self.scan()?;
+        let stale = self.sizes.lock().unwrap().map_or(true, |s| s.0.elapsed() > Duration::from_secs(30));
+        if stale && self.online.load(Ordering::Relaxed) {
+            let root = self.remote_root();
+            let (mut freed, mut remote) = (0, 0);
+            for r in &rows {
+                if let Ok(Some(m)) = archive::read_meta(&root, &r.name) { remote += m.size; if r.state == State::Evicted { freed += m.uncompressed_bytes; } }
+            }
+            *self.sizes.lock().unwrap() = Some((std::time::Instant::now(), freed, remote));
+        }
+        let (freed_bytes, remote_bytes) = self.sizes.lock().unwrap().map_or((0, 0), |s| (s.1, s.2));
+        let projects = rows.into_iter().map(|r| ProjectInfo { name: r.name, state: r.state.as_str().into(), last_active: r.last_active, pinned: r.pinned }).collect();
+        Ok(Snapshot { state: self.daemon_state(), paused: self.paused(), freed_bytes, remote_bytes, projects })
+    }
+
+    /// Probes the remote folder like a real mirror would: write a probe file, read it back by SHA-256, delete it.
+    pub fn test_remote(remote_root: &std::path::Path) -> Result<()> {
+        use sha2::{Digest, Sha256};
+        let nonce = hex::encode(Sha256::digest(format!("{}{:?}{:p}", std::process::id(), SystemTime::now(), &remote_root)))[..16].to_string();
+        let probe = remote_root.join(format!(".devcloud-probe-{nonce}"));
+        let body = format!("devcloud probe {nonce}").into_bytes();
+        let res = (|| -> Result<()> {
+            fs::write(&probe, &body).map_err(|e| Error::RemoteUnreachable(format!("cannot write to the archive folder: {e}")))?;
+            let back = fs::read(&probe).map_err(|e| Error::RemoteUnreachable(format!("cannot read back from the archive folder: {e}")))?;
+            if Sha256::digest(&back) != Sha256::digest(&body) { return Err(Error::Checksum("probe read-back".into())); }
+            Ok(())
+        })();
+        let _ = fs::remove_file(&probe);
+        res
+    }
+
+    fn db(&self) -> std::sync::MutexGuard<'_, Activity> { self.db.lock().unwrap() }
+
+    fn flight(&self, project: &str) -> Result<Flight> {
+        let f = File::create(self.cfg.state_dir.join("locks").join(format!("{project}.lock")))?;
+        f.lock()?;
+        Ok(Flight(f))
+    }
+
+    /// Crash recovery: sweep every .tmp, settle half-finished transitions.
+    pub fn recover(&self) -> Result<()> {
+        // An eviction that died after moving the body aside but before the stub was usable: the aside copy is the only whole local body, put it back BEFORE sweeping *.tmp.
+        let rows = self.db().list()?; // released before set_state below: the DB mutex is not re-entrant
+        for r in rows {
+            let dir = self.cfg.project_dir(&r.name);
+            let aside = self.cfg.staging_dir().join(format!("{}.evict.tmp", r.name));
+            if r.state == State::Evicting && aside.is_dir() && (!dir.exists() || dir_is_empty(&dir)) {
+                if dir.exists() { fs::remove_dir(&dir)?; }
+                fs::rename(&aside, &dir)?;
+                self.set_state(&r.name, State::Local)?;
+            }
+        }
+        archive::sweep_tmp(&self.cfg.staging_dir())?;
+        if self.remote_up().is_ok() { archive::sweep_tmp(&self.hot().remote_root)?; }
+        let rows = self.db().list()?;
+        for r in rows {
+            let dir = self.cfg.project_dir(&r.name);
+            match r.state {
+                State::Mirroring => self.set_state(&r.name, State::Local)?,
+                State::Evicting | State::Hydrating => {
+                    // Local body is either still whole (delete had not begun) or already gone; the archive is the source of truth only if the folder is empty/stub.
+                    if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
+                    else { self.set_state(&r.name, State::Local)?; }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// After a reboot the FUSE/placeholder stubs are gone: re-install them for every evicted project. Call once the gate is bound.
+    pub fn restore_stubs(&self) -> Result<()> {
+        for r in self.db().list()? {
+            let dir = self.cfg.project_dir(&r.name);
+            if r.state == State::Evicted && !self.gate.is_stub(&dir) { self.gate.install_stub(&dir)?; }
+        }
+        Ok(())
+    }
+
+    /// Fail fast (no hang) when the share is unreachable.
+    fn remote_up(&self) -> Result<()> {
+        let p = self.hot().remote_root.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || { let _ = tx.send(fs::metadata(&p).map(|m| m.is_dir())); });
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(true)) => Ok(()),
+            Ok(Ok(false)) => Err(Error::RemoteUnreachable("remote_root is not a directory".into())),
+            Ok(Err(e)) => Err(Error::RemoteUnreachable(e.to_string())),
+            Err(_) => Err(Error::RemoteUnreachable("timeout".into())),
+        }
+    }
+
+    /// Sync the DB with top-level directories (ignores files and dot-dirs).
+    pub fn scan(&self) -> Result<Vec<Row>> {
+        let t = now();
+        for e in fs::read_dir(&self.cfg.developer_root)?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.starts_with('.') || !e.file_type()?.is_dir() { continue; }
+            // Only a first sighting walks the tree (steady-state cycles stay I/O-free): seed from real activity so stale projects evict at once.
+            if self.db().get(&n)?.is_none() {
+                let m = archive::max_mtime(&e.path()).unwrap_or(0);
+                self.db().ensure(&n, if m == 0 { t } else { m })?;
+            }
+        }
+        self.db().list()
+    }
+    pub fn status(&self) -> Result<Vec<Row>> { self.scan() }
+    pub fn mark_active(&self, project: &str) -> Result<()> { self.db().touch(project, now()) }
+    pub fn pin(&self, project: &str) -> Result<()> { self.db().set_pinned(project, true, now()) }
+    pub fn unpin(&self, project: &str) -> Result<()> { self.db().set_pinned(project, false, now()) }
+
+    fn row(&self, project: &str) -> Result<Row> { self.db().ensure(project, now()) }
+
+    /// Returns true if a new archive was written, false if the mirror was already current.
+    pub fn mirror_if_dirty(&self, project: &str) -> Result<bool> {
+        let _f = self.flight(project)?;
+        self.mirror_locked(project).map(|m| m.1)
+    }
+
+    fn mirror_locked(&self, project: &str) -> Result<(Meta, bool)> {
+        let row = self.row(project)?;
+        if row.state != State::Local { return Err(Error::State(format!("{project} is {:?}, not local", row.state))); }
+        self.remote_up()?;
+        let dir = self.cfg.project_dir(project);
+        let (fp, _, _) = archive::fingerprint(&dir)?;
+        if let Some(m) = archive::read_meta(&self.hot().remote_root, project)? {
+            let on_disk = fs::metadata(archive::archive_path(&self.hot().remote_root, project)).map(|x| x.len()).ok();
+            if row.fingerprint == fp && row.remote_sha == m.sha256 && on_disk == Some(m.size) { return Ok((m, false)); }
+        }
+        self.set_state(project, State::Mirroring)?;
+        let res = archive::write_archive(&dir, &self.hot().remote_root, project, self.hot().zstd_level, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
+        self.set_state(project, State::Local)?;
+        let m = res?.ok_or_else(|| Error::State(format!("{project} changed during mirror; retry next cycle")))?;
+        self.db().set_mirror(project, &fp, &m.sha256)?;
+        Ok((m, true))
+    }
+
+    /// Evict only when idle, safe, and the mirror is verified. Returns true if evicted.
+    pub fn evict_if_eligible(&self, project: &str) -> Result<bool> { self.evict_at(project, now()) }
+
+    pub fn evict_at(&self, project: &str, at: u64) -> Result<bool> {
+        let _f = self.flight(project)?;
+        let row = self.row(project)?;
+        if row.state != State::Local || row.pinned || at < row.last_active + self.hot().idle_secs { return Ok(false); }
+        let dir = self.cfg.project_dir(project);
+        let unsafe_ = |reason: String| Error::Unsafe { project: project.into(), reason };
+        // A busy folder is in use right now: restart its idle window instead of evicting it the moment the editor closes.
+        if let Err(r) = self.guard.read().unwrap().check(project, &dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_(r)); }
+        // Nothing writes last_active while a project is edited, so the newest mtime in the tree is the activity evidence.
+        let newest = archive::max_mtime(&dir)?;
+        if newest > row.last_active { self.db().touch(project, newest)?; if at < newest + self.hot().idle_secs { return Ok(false); } }
+        self.mirror_locked(project)?;
+        // Re-check after the (possibly long) mirror: handles and content must be unchanged.
+        self.guard.read().unwrap().check(project, &dir).map_err(unsafe_)?;
+        if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::State(format!("{project} changed after mirror"))); }
+        self.set_state(project, State::Evicting)?;
+        // Move the body aside (one rename event at the project path), mount the stub, only then delete: deleting in place makes
+        // file watchers stat the vanished children of the fresh stub, which would restore it at once (seen on macOS).
+        let aside = self.cfg.staging_dir().join(format!("{project}.evict.tmp"));
+        fs::create_dir_all(self.cfg.staging_dir())?;
+        let _ = fs::remove_dir_all(&aside);
+        fs::rename(&dir, &aside)?;
+        if let Err(e) = self.gate.install_stub(&dir) {
+            let _ = fs::remove_dir(&dir);
+            fs::rename(&aside, &dir)?; // stub failed: the project is whole again
+            self.set_state(project, State::Local)?;
+            return Err(e);
+        }
+        self.set_state(project, State::Evicted)?;
+        fs::remove_dir_all(&aside)?;
+        Ok(true)
+    }
+
+    /// Block until the whole folder is native and local. Returns true if this call did the restore.
+    pub fn hydrate(&self, project: &str) -> Result<bool> {
+        let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
+        let dir = self.cfg.project_dir(project);
+        let row = self.row(project)?;
+        if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
+        self.remote_up()?;
+        self.set_state(project, State::Hydrating)?;
+        let staged = staged_path(&self.cfg.staging_dir(), project);
+        let res = (|| -> Result<Meta> {
+            fs::create_dir_all(self.cfg.staging_dir())?;
+            let _ = fs::remove_dir_all(&staged);
+            let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
+            self.gate.remove_stub_and_activate_local(&dir, &staged)?;
+            Ok(m)
+        })();
+        match res {
+            Ok(m) => {
+                let fp = archive::fingerprint(&dir)?.0;
+                let d = self.db();
+                d.set_mirror(project, &fp, &m.sha256)?;
+                d.set_state(project, State::Local)?;
+                d.touch(project, now())?;
+                Ok(true)
+            }
+            Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; Err(e) }
+        }
+    }
+
+    /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.
+    pub fn cycle(&self) -> Result<Vec<(String, Error)>> {
+        let mut errs = vec![];
+        let rows = self.scan()?;
+        self.refresh_online();
+        // Pause stops only this background eviction. hydrate() never reads the flag, so opening an evicted folder always restores it.
+        if self.paused() { return Ok(errs); }
+        for r in rows {
+            if r.state != State::Local { continue; }
+            if let Err(e) = self.evict_if_eligible(&r.name) { errs.push((r.name, e)); }
+        }
+        Ok(errs)
+    }
+}

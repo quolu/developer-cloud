@@ -1,0 +1,73 @@
+# Developer Cloud
+
+[![CI](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Free up local disk space without changing how you work.** Developer Cloud watches your projects folder. A project you have not touched for a day is packed into one archive on storage you choose (a NAS share, an external drive, any mounted folder) and removed from your disk. The moment anything opens it (your editor, a terminal, an AI agent) it is restored whole, as a normal native folder, and you carry on.
+
+- **Active folders are plain folders.** APFS / NTFS / ext4, with symlinks, executable bits, `.app` bundles and git state exactly as they were. No placeholder files, no sync client in the way.
+- **Only the latest copy exists.** One `<project>.tar.zst` (+ a small `.meta.json`) per project. No history, no backups, no trash copy. It is written to a temp file, read back and checked by SHA-256, then renamed over the old one. Your local folder is deleted only after that.
+- **Nothing is sent anywhere.** No account, no telemetry, no cloud service. Passwords for network shares live in the system's own secret store (Keychain, Credential Manager, Secret Service), never in a file or a log.
+- **Safe by default.** A folder is never moved while a program has files open or its working directory inside, while it is the base of a live `git worktree`, or while pinned.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Desktop app (tray / menu bar) | yes | yes | yes |
+| How evicted folders are intercepted | rootless FUSE mount | loopback WebDAV mount | Cloud Filter API |
+| Needs | `fuse3` | nothing extra | nothing extra |
+
+## Quick start
+
+1. Download the package for your system from the [releases page](https://github.com/quolu/developer-cloud/releases) (or build it, see below).
+2. Start **Developer Cloud**:
+   - **Linux**: unpack the tarball, run `./install.sh`, then start *Developer Cloud* from your menu. The tray icon needs a StatusNotifier host (KDE; GNOME with the AppIndicator extension).
+   - **macOS**: copy `Developer Cloud.app` to Applications and open it. It lives in the menu bar.
+   - **Windows**: unzip and run `DeveloperCloud.exe`. It lives in the notification area.
+3. The setup wizard asks for your projects folder, where idle folders should go (a folder, or an SMB share with a *Test connection* button) and how long "idle" is. About two minutes.
+4. Leave it running. The dashboard shows how much space was freed and lets you pin, evict or restore a project by hand, or pause eviction. Pausing only stops background eviction: opening an evicted folder still restores it.
+
+The headless `devcloud` command (servers, scripts) shares the same config and talks to the running app:
+
+```
+devcloud [config.toml] status | mirror <p> | evict <p> | hydrate <p> | pin <p> | unpin <p> | pause | resume | stop
+devcloud [config.toml] serve [--evict-now <project>...]   # daemon without the window
+```
+
+The config lives in your per-user config folder (`~/.config/devcloud`, `~/Library/Application Support/devcloud`, `%APPDATA%\devcloud`); see `examples/config.toml` for every setting.
+
+## macOS permissions, honestly
+
+macOS treats the local mount that stands in for an evicted folder as a *network volume*. The first time each app (Terminal, Xcode, an editor, an AI tool) opens an evicted folder, macOS asks once whether that app may access network volumes. Choose Allow; macOS remembers it per app. Developer Cloud itself keeps one stable code signature across updates (when you use a Developer ID build), so it is not asked again after an upgrade.
+
+## How it works
+
+```
+tray / menu bar + on-demand window (devcloud-app)  ─┐
+devcloud CLI ───────────────────────────────────────┼─ local control socket (0600) ─ devcloud-core
+                                                    │      activity DB · safety guard · archive engine
+OS gate: FUSE | WebDAV | Cloud Filter ──────────────┘             │
+                                                          your archive folder / share
+```
+
+Idle time comes from Developer Cloud's own activity database plus the newest file time in the tree, not from OS access times; a busy folder restarts its idle clock. The design notes are in `docs/`.
+
+## Build and test
+
+Rust 1.89 or newer. No GTK/WebKit/AppIndicator development packages are needed on Linux.
+
+```
+cargo test --workspace                                              # Linux
+cargo test -p devcloud-core -p gate-macos -p devcloud -p devcloud-app          # macOS
+cargo test -p devcloud-core -p gate-windows -p devcloud -p devcloud-app        # Windows
+sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\windows\build.ps1
+```
+
+`scripts/e2e-*` run real end-to-end checks in temp folders (they never touch your projects). `scripts/check-licenses.py` and `scripts/check-leaks.sh` are the CI hygiene gates.
+
+## Notes and limits
+
+- macOS: the real caller is hidden behind `webdavfs_agent`, so there is no per-process scanner filter there; `nobrowse` keeps Spotlight/Finder away.
+- Windows: handles opened with `FILE_SHARE_DELETE` are not seen by the in-use probe.
+- Clean-room implementation under the MIT license; other projects (e.g. nextcloud/desktop cfapi) were read for behavior only.
+
+License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).

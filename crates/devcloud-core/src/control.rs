@@ -1,0 +1,250 @@
+//! Port P5 AppControlPort: one control surface for the tray/dashboard (in-process `Engine::handle`) and the CLI (JSON lines over a local socket).
+//! Unix: <state_dir>/control.sock, mode 0600. Elsewhere: loopback TCP + a random token in <state_dir>/control.port (user-private folder).
+use crate::activity::State;
+use crate::config::Config;
+use crate::core::{Core, Snapshot};
+use crate::events::Event;
+use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "op")]
+pub enum Request {
+    Ping,
+    ShowDashboard,
+    GetSnapshot,
+    SubscribeEvents,
+    Pin { project: String },
+    Unpin { project: String },
+    EvictNow { project: String },
+    HydrateNow { project: String },
+    SetPaused { paused: bool },
+    GetConfig,
+    /// None = test the running config's remote folder.
+    TestRemote { config: Option<Config> },
+    SaveConfig { config: Config },
+    /// Restore every evicted project, then save: the safe way to change developer_root.
+    RestoreAllAndSave { config: Config },
+    SetAutostart { enabled: bool },
+    GetLogs,
+    Shutdown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Response {
+    pub ok: bool,
+    pub error: Option<String>,
+    /// Machine-readable failure kind, e.g. "evicted_projects_exist".
+    pub code: Option<String>,
+    pub data: Option<serde_json::Value>,
+}
+
+impl Response {
+    fn ok<T: Serialize>(d: T) -> Self { Self { ok: true, error: None, code: None, data: serde_json::to_value(d).ok() } }
+    fn err(code: &str, m: impl ToString) -> Self { Self { ok: false, error: Some(m.to_string()), code: Some(code.into()), data: None } }
+    fn from<T: Serialize>(r: Result<T>) -> Self { match r { Ok(v) => Self::ok(v), Err(e) => Self::err("error", e) } }
+}
+
+type AutostartFn = Box<dyn Fn(bool) -> Result<()> + Send + Sync>;
+
+/// Mounts the share if the config says how and it is not there, then writes/reads back/deletes a probe file. Needs no running engine (the setup wizard calls it).
+pub fn probe(cfg: &Config) -> Result<()> {
+    if !cfg.remote_root.is_dir() { if let Some(m) = &cfg.mount { crate::mount::ensure(m)?; } }
+    Core::test_remote(&cfg.remote_root)
+}
+
+/// What the daemon (devcloud serve or devcloud-app) wires up once: the Core, where config.toml lives, and the OS-specific autostart hook (P6).
+pub struct Engine {
+    pub core: Arc<Core>,
+    config_path: PathBuf,
+    autostart: Mutex<Option<AutostartFn>>,
+    shutdown: (Mutex<bool>, Condvar),
+}
+
+impl Engine {
+    pub fn new(core: Arc<Core>, config_path: PathBuf) -> Arc<Self> { Arc::new(Self { core, config_path, autostart: Mutex::new(None), shutdown: (Mutex::new(false), Condvar::new()) }) }
+    pub fn set_autostart_hook(&self, f: AutostartFn) { *self.autostart.lock().unwrap() = Some(f); }
+
+    /// Blocks up to `d`; true once Shutdown was requested.
+    pub fn wait_shutdown(&self, d: Duration) -> bool {
+        let g = self.shutdown.0.lock().unwrap();
+        *self.shutdown.1.wait_timeout_while(g, d, |s| !*s).unwrap().0
+    }
+
+    /// What is saved in config.toml now (hot-reloaded fields included); the startup config if the file is unreadable.
+    pub fn current_config(&self) -> Config { Config::load(&self.config_path).unwrap_or_else(|_| self.core.cfg.clone()) }
+
+    fn evicted_count(&self) -> Result<usize> {
+        Ok(self.core.status()?.iter().filter(|r| matches!(r.state, State::Evicted | State::Hydrating | State::Evicting)).count())
+    }
+
+    /// Saves config.toml atomically and hot-reloads what can change live. A different developer_root/state_dir is refused while projects are evicted
+    /// (their stubs and archives would be orphaned) and otherwise needs a restart of the engine, reported as restart_required.
+    pub fn save_config(&self, new: Config) -> Result<serde_json::Value> {
+        new.validate()?;
+        let cur = &self.core.cfg;
+        let restart = new.developer_root != cur.developer_root || new.state_dir != cur.state_dir || new.scanner_images != cur.scanner_images;
+        if new.developer_root != cur.developer_root || new.state_dir != cur.state_dir {
+            let n = self.evicted_count()?;
+            if n > 0 { return Err(Error::State(format!("evicted_projects_exist:{n}"))); }
+        }
+        new.save_atomic(&self.config_path)?;
+        self.core.reload_config(&new);
+        Ok(serde_json::json!({ "restart_required": restart }))
+    }
+
+    pub fn handle(&self, req: Request) -> Response {
+        let c = &self.core;
+        match req {
+            Request::Ping => Response::ok(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })),
+            Request::ShowDashboard => { c.events.emit(Event::ShowDashboard); Response::ok(()) }
+            Request::GetSnapshot => Response::from::<Snapshot>(c.snapshot()),
+            Request::SubscribeEvents => Response::err("stream", "SubscribeEvents is a stream: use the connection API"),
+            Request::Pin { project } => Response::from(c.pin(&project)),
+            Request::Unpin { project } => Response::from(c.unpin(&project)),
+            Request::EvictNow { project } => Response::from(c.evict_at(&project, u64::MAX / 2)),
+            Request::HydrateNow { project } => Response::from(c.hydrate(&project)),
+            Request::SetPaused { paused } => Response::from(c.set_paused(paused)),
+            Request::GetConfig => Response::ok(self.current_config()),
+            Request::TestRemote { config } => {
+                Response::from(probe(&config.unwrap_or_else(|| c.cfg.clone())))
+            }
+            Request::SaveConfig { config } => match self.save_config(config) {
+                Err(Error::State(m)) if m.starts_with("evicted_projects_exist:") => Response::err("evicted_projects_exist", m.trim_start_matches("evicted_projects_exist:")),
+                r => Response::from(r),
+            },
+            Request::RestoreAllAndSave { config } => Response::from((|| {
+                for r in c.status()?.into_iter().filter(|r| r.state == State::Evicted) { c.hydrate(&r.name)?; }
+                self.save_config(config)
+            })()),
+            Request::SetAutostart { enabled } => match &*self.autostart.lock().unwrap() {
+                Some(f) => Response::from(f(enabled)),
+                None => Response::err("unsupported", "this build has no autostart support (use the desktop app)"),
+            },
+            Request::GetLogs => Response::ok(c.events.logs()),
+            Request::Shutdown => { *self.shutdown.0.lock().unwrap() = true; self.shutdown.1.notify_all(); Response::ok(()) }
+        }
+    }
+
+    /// Starts the IPC listener on a background thread. Call only while holding the app.lock (a leftover socket from a dead daemon is replaced).
+    pub fn serve_ipc(self: &Arc<Self>) -> Result<()> {
+        let l = transport::bind(&self.core.cfg.state_dir)?;
+        let me = self.clone();
+        std::thread::spawn(move || loop {
+            let Ok(conn) = l.accept() else { continue };
+            let me = me.clone();
+            std::thread::spawn(move || me.serve_conn(conn));
+        });
+        Ok(())
+    }
+
+    fn serve_conn(&self, mut conn: transport::Conn) {
+        let Ok(mut w) = conn.writer() else { return };
+        let mut r = BufReader::new(conn.reader());
+        let mut line = String::new();
+        if conn.token().map_or(false, |t| { let mut l = String::new(); r.read_line(&mut l).is_err() || l.trim() != t }) { return; }
+        loop {
+            line.clear();
+            if r.read_line(&mut line).unwrap_or(0) == 0 { return; }
+            let send = |w: &mut dyn Write, v: &serde_json::Value| writeln!(w, "{v}").and_then(|_| w.flush());
+            match serde_json::from_str::<Request>(&line) {
+                Ok(Request::SubscribeEvents) => {
+                    let rx = self.core.events.subscribe();
+                    if send(&mut w, &serde_json::to_value(Response::ok(())).unwrap()).is_err() { return; }
+                    while let Ok(e) = rx.recv() { if send(&mut w, &serde_json::to_value(e).unwrap()).is_err() { return; } }
+                    return;
+                }
+                Ok(req) => { let down = matches!(req, Request::Shutdown); if send(&mut w, &serde_json::to_value(self.handle(req)).unwrap()).is_err() || down { return; } }
+                Err(e) => { if send(&mut w, &serde_json::to_value(Response::err("bad_request", e)).unwrap()).is_err() { return; } }
+            }
+        }
+    }
+}
+
+/// Client side: the CLI and a second app launch use this to reach the running daemon.
+pub struct Client { r: BufReader<Box<dyn std::io::Read + Send>>, w: Box<dyn Write + Send> }
+
+impl Client {
+    /// Err = no live daemon for this state_dir.
+    pub fn connect(state_dir: &Path) -> Result<Client> {
+        let mut conn = transport::connect(state_dir)?;
+        let w = conn.writer()?;
+        Ok(Client { r: BufReader::new(conn.reader()), w: Box::new(w) })
+    }
+    pub fn call(&mut self, req: &Request) -> Result<Response> {
+        writeln!(self.w, "{}", serde_json::to_string(req)?)?;
+        self.w.flush()?;
+        let mut l = String::new();
+        if self.r.read_line(&mut l)? == 0 { return Err(Error::State("daemon closed the connection".into())); }
+        Ok(serde_json::from_str(&l)?)
+    }
+    /// After a successful SubscribeEvents call: next pushed event (None when the daemon went away).
+    pub fn next_event(&mut self) -> Option<Event> {
+        let mut l = String::new();
+        if self.r.read_line(&mut l).ok()? == 0 { return None; }
+        serde_json::from_str(&l).ok()
+    }
+}
+
+#[cfg(unix)]
+mod transport {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    pub struct Listener(UnixListener);
+    pub struct Conn(UnixStream);
+    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(c.0)) } }
+    impl Conn {
+        pub fn writer(&mut self) -> std::io::Result<UnixStream> { self.0.try_clone() }
+        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
+        pub fn token(&self) -> Option<String> { None }
+    }
+    fn path(d: &Path) -> PathBuf { d.join("control.sock") }
+    pub fn bind(d: &Path) -> Result<Listener> {
+        let p = path(d);
+        let _ = std::fs::remove_file(&p); // stale socket of a dead daemon: the caller holds app.lock
+        let l = UnixListener::bind(&p)?;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
+        Ok(Listener(l))
+    }
+    pub fn connect(d: &Path) -> Result<Conn> { Ok(Conn(UnixStream::connect(path(d))?)) }
+}
+
+#[cfg(not(unix))]
+mod transport {
+    use super::*;
+    use std::net::{TcpListener, TcpStream};
+
+    pub struct Listener(TcpListener, String);
+    pub struct Conn(TcpStream, Option<String>);
+    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(c.0, Some(self.1.clone()))) } }
+    impl Conn {
+        pub fn writer(&mut self) -> std::io::Result<TcpStream> { self.0.try_clone() }
+        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
+        pub fn token(&self) -> Option<String> { self.1.clone() }
+    }
+    fn path(d: &Path) -> PathBuf { d.join("control.port") }
+    // shortcut: token from the OS-seeded RandomState hasher, upgrade to a CSPRNG crate (getrandom) when this carries more than same-user loopback control.
+    fn token() -> String {
+        use std::hash::{BuildHasher, Hasher};
+        (0..4).map(|i| { let mut h = std::collections::hash_map::RandomState::new().build_hasher(); h.write_u32(i); format!("{:016x}", h.finish()) }).collect()
+    }
+    pub fn bind(d: &Path) -> Result<Listener> {
+        let l = TcpListener::bind("127.0.0.1:0")?;
+        let t = token();
+        std::fs::write(path(d), format!("{} {}", l.local_addr()?.port(), t))?;
+        Ok(Listener(l, t))
+    }
+    pub fn connect(d: &Path) -> Result<Conn> {
+        let s = std::fs::read_to_string(path(d))?;
+        let (port, tok) = s.split_once(' ').ok_or_else(|| Error::State("bad control.port".into()))?;
+        let mut c = TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().map_err(|_| Error::State("bad port".into()))?, Duration::from_secs(2))?;
+        writeln!(c, "{tok}")?;
+        Ok(Conn(c, None))
+    }
+}

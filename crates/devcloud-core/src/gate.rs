@@ -1,0 +1,35 @@
+//! Port P1 contract (implemented per OS) plus a portable marker-file gate used by tests and as the base for adapters.
+use crate::Result;
+use std::path::{Path, PathBuf};
+
+pub trait OsTransparentGate: Send + Sync {
+    fn install_stub(&self, project_dir: &Path) -> Result<()>;
+    /// Replace the stub with the fully staged native folder (same volume, atomic swap where the OS allows).
+    fn remove_stub_and_activate_local(&self, project_dir: &Path, staged_dir: &Path) -> Result<()>;
+    fn is_stub(&self, project_dir: &Path) -> bool;
+}
+
+pub const STUB_MARKER: &str = ".devcloud-stub";
+
+/// Empty directory carrying a marker file. Real adapters (cfapi, autofs, fuse) replace this.
+pub struct MarkerGate;
+
+impl OsTransparentGate for MarkerGate {
+    fn install_stub(&self, d: &Path) -> Result<()> {
+        std::fs::create_dir_all(d)?;
+        std::fs::write(d.join(STUB_MARKER), b"")?;
+        Ok(())
+    }
+    fn remove_stub_and_activate_local(&self, d: &Path, staged: &Path) -> Result<()> {
+        if self.is_stub(d) {
+            std::fs::remove_dir_all(d)?;
+        } else if d.exists() {
+            return Err(crate::Error::State(format!("{} is not a stub", d.display())));
+        }
+        std::fs::rename(staged, d)?;
+        Ok(())
+    }
+    fn is_stub(&self, d: &Path) -> bool { d.join(STUB_MARKER).exists() }
+}
+
+pub fn staged_path(staging: &Path, project: &str) -> PathBuf { staging.join(format!("{project}.tmp")) }
