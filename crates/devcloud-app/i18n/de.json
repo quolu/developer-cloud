@@ -134,6 +134,8 @@
  "err.generic": "Etwas ist schiefgelaufen: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: Während der Wiederherstellung geschriebene Dateien wurden in {folder} aufbewahrt",
+ "common.selected": "ausgewählt",
  "log.config_updated": "Die Einstellungen wurden aktualisiert.",
  "log.paused": "Das Verschieben inaktiver Ordner wurde pausiert.",
  "log.resumed": "Das Verschieben inaktiver Ordner wurde fortgesetzt.",

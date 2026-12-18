@@ -134,6 +134,8 @@
  "err.generic": "કંઈક ખોટું થયું: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: પુનઃસ્થાપના દરમિયાન લખાયેલી ફાઇલો {folder} માં રાખવામાં આવી",
+ "common.selected": "પસંદ કર્યું",
  "log.config_updated": "સેટિંગ્સ અપડેટ થઈ.",
  "log.paused": "નિષ્ક્રિય ફોલ્ડર ખસેડવાનું થોભાવ્યું.",
  "log.resumed": "નિષ્ક્રિય ફોલ્ડર ખસેડવાનું ફરી શરૂ કર્યું.",

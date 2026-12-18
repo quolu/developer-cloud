@@ -134,6 +134,8 @@
  "err.generic": "Něco se pokazilo: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: soubory zapsané během obnovení byly uchovány ve složce {folder}",
+ "common.selected": "vybráno",
  "log.config_updated": "Nastavení bylo aktualizováno.",
  "log.paused": "Přesouvání nečinných složek bylo pozastaveno.",
  "log.resumed": "Přesouvání nečinných složek bylo obnoveno.",

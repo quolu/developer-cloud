@@ -84,6 +84,12 @@ pub struct UiState {
     focus_pending: bool,
     /// Project whose Pin button takes the focus back after its clicked Evict/Restore button went disabled.
     refocus: Option<String>,
+    /// A test result that arrived and was not yet drawn as a live region: only a changed result is spoken, not a stored one on every revisit (macOS, R8-L2).
+    probe_fresh: bool,
+    /// Whether the app was configured when last drawn: Start flips it and the next screen gets keyboard focus (R8-L4).
+    was_configured: Option<bool>,
+    /// egui time until which the hidden live note says "selected": Orca speaks it after Space but not after Enter (R8-L3).
+    pick_note_until: f64,
 }
 
 /// A message kept un-localized, so it follows a live language switch.
@@ -113,7 +119,7 @@ impl UiState {
     }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: false, refocus: None }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: true, refocus: None, probe_fresh: false, was_configured: None, pick_note_until: 0.0 }
     }
 }
 
@@ -133,6 +139,8 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
         for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); ui.close(); } }
     }));
     let combo = r.response.labelled_by(label);
+    // the open list is a focusable container: it is the first Tab stop and needs the picker's name (R7-4)
+    if r.inner.is_some() { ui.ctx().accesskit_node_builder(combo.id.with("popup").with("move"), |b| b.set_label(t("settings.language"))); }
     // the page scrolled under the open list: it would hang detached from its picker, so it closes
     let (ykey, y) = (state.with("y"), combo.rect.min.y);
     let last_y = ui.data(|d| d.get_temp::<f32>(ykey));
@@ -177,6 +185,7 @@ fn state_word(s: &str) -> String {
 fn log_parts(e: &LogEntry) -> (String, String) {
     let what = match &e.event {
         Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
+        Event::Error { project, message, code } if code == "recovered" => tf("log.recovered", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
         Event::ConfigUpdated | Event::StatsUpdated => t("log.config_updated"),
         Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
@@ -207,21 +216,25 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     theme::apply(ui.ctx());
     for n in be.take_notices() { absorb(st, be, n); }
     let configured = be.configured();
+    // Start hands the keyboard to the first control of the main screen (R8-L4)
+    if st.was_configured == Some(false) && configured { st.focus_pending = true; }
+    st.was_configured = Some(configured);
     if configured { main_header(ui, st, be); } else { wizard_chrome(ui, st, be); }
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24))).show_inside(ui, |ui| {
         if let Some((good, m)) = st.banner.clone() {
             let m = m.text();
             // text wraps inside the card, Dismiss sits under it: a long message never widens the page
-            theme::card(ui, |ui| { announce(ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m)); if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
+            theme::card(ui, |ui| { live_gate(ui.ctx(), "banner"); announce(ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m)); if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
         }
         if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
+    pick_note(ui, st);
 }
 
 fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
     st.busy.remove(&n.label);
     match n.label.as_str() {
-        "probe" => { let r = if n.ok { Ok(()) } else { Err(Msg::coded(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); }
+        "probe" => { let r = if n.ok { Ok(()) } else { Err(Msg::coded(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); st.probe_fresh = true; }
         "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(Msg::coded(&n)); } }
         "save" | "save_restore" => {
             if n.ok { st.root_switch = None; st.draft = None; st.restart_needed = n.message.contains("\"restart_required\":true"); st.banner = Some((true, Msg::Key(if st.restart_needed { "settings.saved_restart" } else { "settings.saved" }))); }
@@ -326,7 +339,7 @@ fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             st.wiz.probe = None;
             // the password goes to the OS secret store first (mounting reads it from there), never into config.toml
             let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
-            match stored { Err(e) => st.wiz.probe = Some(Err(Msg::Raw(e))), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
+            match stored { Err(_) => { st.wiz.probe = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
         }
         if st.wiz.probing { fixed(ui, "wiz-probe-spin", |ui| ui.spinner()); }
     });
@@ -340,7 +353,9 @@ fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 Some(Err(e)) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED),
                 None => (t("wizard.test_first").to_string(), theme::TEXT2), // why Next is disabled
             };
-            fixed(ui, "wiz-probe-status", |ui| announce(ui.label(egui::RichText::new(text).color(col))));
+            let say = st.probe_fresh && live_gate(ui.ctx(), "wiz-probe-status");
+            if say { st.probe_fresh = false; }
+            fixed(ui, "wiz-probe-status", |ui| { let r = ui.label(egui::RichText::new(text).color(col)); if say { announce(r) } else { r } });
         });
     });
 }
@@ -376,12 +391,37 @@ fn fixed<R>(ui: &mut egui::Ui, key: impl std::hash::Hash, add: impl FnOnce(&mut 
 fn text_id(ctx: &egui::Context, key: &str) -> egui::Id { egui::Id::new(("dc-text", key, key_gen(ctx, &key, true))) }
 
 /// Marks a label as a polite live region: a screen reader speaks it when its text changes or it appears.
+/// At most one live region may start speaking per 0.2 s: Orca drops the second of two announcements that arrive together, so the later one waits.
+/// Returns true when `key` may be spoken now (it keeps true while it stays on screen); otherwise a repaint is scheduled to ask again.
+fn live_gate(ctx: &egui::Context, key: &str) -> bool {
+    #[derive(Default, Clone)] struct Gate { on: std::collections::HashMap<u64, u64>, last_start: f64, last_key: u64 }
+    let (now, t, k) = (ctx.cumulative_pass_nr(), ctx.input(|i| i.time), egui::Id::new(key).value());
+    ctx.data_mut(|d| {
+        let g = d.get_temp_mut_or_default::<Gate>(egui::Id::new("dc-live-gate"));
+        if g.on.get(&k).is_some_and(|p| p + 1 >= now) { g.on.insert(k, now); return true; }
+        if t - g.last_start < 0.2 && g.last_start > 0.0 && g.last_key != k { return false; }
+        g.last_start = t; g.last_key = k; g.on.insert(k, now); true
+    }) || { ctx.request_repaint_after(std::time::Duration::from_millis(250)); false }
+}
+
 fn announce(r: egui::Response) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| b.set_live(egui::accesskit::Live::Polite)); r }
 
 /// Gives a widget an accessible name that differs from its visible text (e.g. a row button that also says which project).
 fn named(r: egui::Response, name: String) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| b.set_label(name)); r }
 
 /// A tab button: the Tab role carries "selected" on every platform (a Button role does not on macOS / Windows).
+/// Orca speaks "selected" after Space on a tab or radio but stays silent after Enter: an Enter that changed the choice says it through a hidden live note.
+fn note_pick(st: &mut UiState, r: &egui::Response, changed: bool) {
+    if changed && r.has_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter)) { let t = r.ctx.input(|i| i.time); st.pick_note_until = t + 1.5; r.ctx.request_repaint_after(std::time::Duration::from_millis(1600)); }
+}
+
+/// The hidden live region of `note_pick`: one persistent node, empty except for a moment after an Enter pick.
+fn pick_note(ui: &mut egui::Ui, st: &UiState) {
+    let on = ui.input(|i| i.time) < st.pick_note_until;
+    let text = if on { t("common.selected").to_string() } else { String::new() };
+    egui::Area::new(egui::Id::new("dc-pick-note")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).interactable(false).show(ui.ctx(), |ui| { announce(ui.label(egui::RichText::new(text).size(1.0).color(egui::Color32::TRANSPARENT))); });
+}
+
 fn tab_role(r: egui::Response, on: bool) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| { b.set_role(egui::accesskit::Role::Tab); b.set_selected(on); }); r }
 
 /// One choice of a group (the sort order): the RadioButton role carries its on/off state on every platform.
@@ -443,6 +483,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let before = wizard_dest(&st.wiz);
                 let r_folder = fixed(ui, "wiz-dest-folder", |ui| ui.radio_value(&mut st.wiz.dest_smb, false, t("wizard.dest_folder")));
                 let r_smb = fixed(ui, "wiz-dest-smb", |ui| ui.radio_value(&mut st.wiz.dest_smb, true, t("wizard.dest_smb")));
+                note_pick(st, &r_folder, r_folder.changed()); note_pick(st, &r_smb, r_smb.changed());
                 if st.focus_pending && !wizard_ready(st) && ui.memory(|m| m.focused()).is_none() { (if st.wiz.dest_smb { &r_smb } else { &r_folder }).request_focus(); st.focus_pending = false; }
                 if !st.wiz.dest_smb { folder_row(ui, be, "wiz-remote", &t("common.archive_folder"), &mut st.wiz.remote); } else {
                     field(ui, "wiz-server", t("common.server"), &mut st.wiz.smb_server, false);
@@ -461,7 +502,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); fixed(ui, "wiz-zstd", |ui| ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19))).labelled_by(l.id); });
                 fixed(ui, "wiz-autostart", |ui| ui.checkbox(&mut st.wiz.autostart, t("common.autostart")));
                 ui.label(theme::secondary(t("wizard.pin_hint")));
-                if let Some(e) = &st.wiz.error { announce(ui.colored_label(theme::RED, e.text())); }
+                if let Some(e) = &st.wiz.error { let r = ui.colored_label(theme::RED, e.text()); if live_gate(ui.ctx(), "wiz-error") { announce(r); } }
             }),
         }
     });
@@ -514,6 +555,8 @@ fn main_header(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             for (tab, key) in [(Tab::Dashboard, "tab.dashboard"), (Tab::Settings, "tab.settings"), (Tab::Logs, "tab.logs")] {
                 let on = st.tab == tab;
                 let r = fixed(ui, ("tab", key), |ui| if on { theme::primary(ui, &t(key), egui::vec2(110.0, 36.0), true) } else { theme::button(ui, &t(key), egui::vec2(110.0, 36.0), true) });
+                if st.focus_pending && tab == Tab::Dashboard && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
+                note_pick(st, &r, !on);
                 if tab_role(r, on).clicked() { st.tab = tab; }
             }
         };
@@ -556,7 +599,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         let l = ui.label(theme::secondary(t("dashboard.search"))); let filter_id = text_id(ui.ctx(), "dash-filter"); ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
-        for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = fixed(ui, ("sort", key), |ui| ui.selectable_value(&mut st.sort, v, t(key))); choice_role(r, st.sort == v); }
+        for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = fixed(ui, ("sort", key), |ui| ui.selectable_value(&mut st.sort, v, t(key))); note_pick(st, &r, r.changed()); choice_role(r, st.sort == v); }
     });
     let mut rows: Vec<_> = s.projects.iter().filter(|p| st.filter.is_empty() || p.name.to_lowercase().contains(&st.filter.to_lowercase())).collect();
     match st.sort { Sort::Name => rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())), Sort::State => rows.sort_by(|a, b| a.state.cmp(&b.state).then(a.name.cmp(&b.name))), Sort::Recent => rows.sort_by(|a, b| b.last_active.cmp(&a.last_active)) }
@@ -660,7 +703,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let has = be.has_smb_password(&d.smb_server, &d.smb_user);
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
                 ui.horizontal(|ui| {
-                    if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, Msg::Raw(e))) } }
+                    if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(_) => st.banner = Some((false, Msg::Key("err.secret_store"))) } }
                     if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Raw(e))); } }
                 });
             }
@@ -670,10 +713,10 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     st.probe_result = None;
                     apply_draft(&mut d);
                     let stored = if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() { be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) } else { Ok(()) };
-                    match stored { Err(e) => st.probe_result = Some(Err(Msg::Raw(e))), Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
+                    match stored { Err(_) => { st.probe_result = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
                 }
                 if st.busy.contains("probe") { fixed(ui, "set-probe-spin", |ui| ui.spinner()); }
-                match &st.probe_result { Some(Ok(())) => { fixed(ui, "set-probe-status", |ui| announce(ui.colored_label(theme::GREEN, t("common.connected")))); } Some(Err(e)) => { fixed(ui, "set-probe-status", |ui| announce(ui.colored_label(theme::RED, tf("common.failed", &[("error", e.text().as_str())])))); } None => {} }
+                if let Some(res) = &st.probe_result { let say = st.probe_fresh && live_gate(ui.ctx(), "set-probe-status"); if say { st.probe_fresh = false; } fixed(ui, "set-probe-status", |ui| { let r = match res { Ok(()) => ui.colored_label(theme::GREEN, t("common.connected")), Err(e) => ui.colored_label(theme::RED, tf("common.failed", &[("error", e.text().as_str())])) }; if say { announce(r); } }); }
             });
         });
         theme::card(ui, |ui| {
@@ -686,6 +729,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             ui.label(tf("settings.version", &[("version", env!("CARGO_PKG_VERSION"))]));
             ui.label(t("settings.license"));
             let link = fixed(ui, "set-link", |ui| ui.hyperlink_to("github.com/quolu/developer-cloud", "https://github.com/quolu/developer-cloud"));
+            link.ctx.accesskit_node_builder(link.id, |b| b.set_role(egui::accesskit::Role::Link)); // the role must not flip to a label while focused (R8-L3)
             if link.has_focus() { ui.painter().rect_stroke(link.rect.expand(2.0), 3.0, egui::Stroke::new(2.0_f32, theme::SKY), egui::StrokeKind::Outside); } // egui draws no ring on a link
         });
         if let Some((n, cfg)) = st.root_switch.clone() {
@@ -705,7 +749,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             apply_draft(&mut d);
             let mut ok = true;
             if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() {
-                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(e) => { st.banner = Some((false, Msg::Raw(e))); ok = false; } }
+                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(_) => { st.banner = Some((false, Msg::Key("err.secret_store"))); ok = false; } }
             }
             if ok {
             if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
@@ -911,11 +955,11 @@ mod tests {
     }
 
     /// Runs frames of the UI in one persistent context (focus and ids live across frames), optionally with input events.
-    struct Session { ctx: egui::Context }
+    struct Session { ctx: egui::Context, t: std::cell::Cell<f64> }
     impl Session {
-        fn new() -> Self { let ctx = egui::Context::default(); ctx.enable_accesskit(); Self { ctx } }
+        fn new() -> Self { let ctx = egui::Context::default(); ctx.enable_accesskit(); Self { ctx, t: std::cell::Cell::new(10.0) } }
         fn frame(&self, st: &mut UiState, be: &dyn Backend, events: Vec<egui::Event>) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 620.0))), events, ..Default::default() };
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 620.0))), events, time: Some(self.t.replace(self.t.get() + 0.05)), ..Default::default() };
             let out = self.ctx.run_ui(input, |ui| draw(ui, st, be));
             out.platform_output.accesskit_update.map(|u| u.nodes).unwrap_or_default()
         }
@@ -951,7 +995,7 @@ mod tests {
         let ids = |nodes: &[(NodeId, egui::accesskit::Node)]| -> Vec<(String, NodeId)> {
             let mut v: Vec<(String, NodeId)> = nodes.iter().filter_map(|(id, n)| {
                 let name = n.label().unwrap_or_default().to_string();
-                if n.live() == Some(Live::Polite) { Some(("live status".to_string(), *id)) }
+                if n.live() == Some(Live::Polite) && !(name.is_empty() && n.value().unwrap_or_default().is_empty()) { Some(("live status".to_string(), *id)) }
                 else if [t("common.back"), t("common.next"), t("common.test_connection")].iter().any(|b| *b == name) { Some((name, *id)) } else { None }
             }).collect();
             v.sort_by(|a, b| a.0.cmp(&b.0));
@@ -960,12 +1004,14 @@ mod tests {
         let mut st = UiState::new();
         st.wiz.step = 2; st.wiz.smb_server = "nas".into(); st.wiz.smb_share = "backup".into();
         s.frame(&mut st, &be, vec![]);
+        st.probe_fresh = true; // only a result that just arrived is a live region
         let base = ids(&s.frame(&mut st, &be, vec![]));
         assert_eq!(base.len(), 4, "Back, Next, Test and one live status: {base:?}");
         let buttons = |v: &[(String, NodeId)]| v.iter().filter(|x| x.0 != "live status").cloned().collect::<Vec<_>>();
         for (smb, probing, probe) in [(true, true, None), (true, false, Some(Ok(()))), (true, false, Some(Err(Msg::Raw("e".into())))), (false, false, None), (false, true, None)] {
             st.wiz.dest_smb = smb; st.wiz.probing = probing; st.wiz.probe = probe;
             s.frame(&mut st, &be, vec![]);
+            st.probe_fresh = true;
             let now = ids(&s.frame(&mut st, &be, vec![]));
             assert_eq!(buttons(&now), buttons(&base), "button ids changed with smb={smb} probing={probing}");
             // RC6 B: "checking" is not a live region, only the outcome is
@@ -1044,4 +1090,91 @@ mod tests {
         absorb(&mut st, &be, Notice { label: "probe".into(), ok: false, code: None, message: "nope".into() });
         assert_eq!(st.wiz.probe.as_ref().map(|r| r.clone().map_err(|m| m.text())), Some(Err("nope".into())));
     }
+    /// R7-4: the open language list is a focusable container and the first Tab stop: every focusable node in it has a name.
+    #[test]
+    fn open_language_list_has_no_unnamed_tab_stop() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = Fake { configured: false, ..dash() };
+        let (s, mut st) = (Session::new(), UiState::new());
+        s.frame(&mut st, &be, vec![]); let n = s.frame(&mut st, &be, vec![]);
+        let c = n.iter().find(|(_, x)| x.role() == egui::accesskit::Role::ComboBox).unwrap();
+        let b = c.1.bounds().unwrap(); let p = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        s.frame(&mut st, &be, vec![egui::Event::PointerMoved(p)]);
+        for pressed in [true, false] { s.frame(&mut st, &be, vec![egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]); }
+        s.frame(&mut st, &be, vec![]);
+        let n = s.frame(&mut st, &be, vec![]);
+        assert!(n.iter().any(|(_, x)| x.label() == Some("Deutsch")), "the list is open");
+        let unnamed: Vec<_> = n.iter().filter(|(_, x)| x.supports_action(egui::accesskit::Action::Focus) && x.role() != egui::accesskit::Role::ComboBox && x.label().is_none_or(|l| l.is_empty())).map(|(_, x)| x.role()).collect();
+        assert!(unnamed.is_empty(), "unnamed focusable nodes: {unnamed:?}");
+    }
+
+    fn key(k: egui::Key) -> Vec<egui::Event> { vec![egui::Event::Key { key: k, physical_key: Some(k), pressed: true, repeat: false, modifiers: Default::default() }] }
+    fn labels(n: &[(egui::accesskit::NodeId, egui::accesskit::Node)]) -> Vec<String> { n.iter().filter_map(|(_, x)| x.label().or(x.value()).map(String::from)).collect() }
+
+    /// R8-L1: the "kept in recovered/" notice is an info line naming the folder, not a failure-labelled English error.
+    #[test]
+    fn recovered_notice_is_a_localized_info_line() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let e = LogEntry { ts: 0, event: Event::Error { project: "p".into(), message: "/x/recovered/p-1".into(), code: "recovered".into() } };
+        i18n::set_language("en");
+        let en = log_parts(&e).1;
+        i18n::set_language("de");
+        let de = log_parts(&e).1;
+        i18n::set_language("en");
+        assert!(en.contains("/x/recovered/p-1") && en.contains("kept") && !en.contains("failed"), "{en}");
+        assert!(de.contains("/x/recovered/p-1") && de != en, "{de}");
+    }
+
+    /// F: two live regions that start together are spoken one after the other (Orca drops the second inside 0.1 s).
+    #[test]
+    fn live_regions_start_one_at_a_time() {
+        let ctx = egui::Context::default();
+        let at = |t: f64, f: &mut dyn FnMut(&egui::Context)| { ctx.run_ui(egui::RawInput { time: Some(t), ..Default::default() }, |ui| f(ui.ctx())); };
+        let (mut a, mut b) = (false, false);
+        at(5.0, &mut |c| { a = live_gate(c, "a"); b = live_gate(c, "b"); });
+        assert!(a && !b, "the second waits");
+        at(5.1, &mut |c| { a = live_gate(c, "a"); b = live_gate(c, "b"); });
+        assert!(a && !b, "the first stays on, the second still waits");
+        at(5.4, &mut |c| { a = live_gate(c, "a"); b = live_gate(c, "b"); });
+        assert!(a && b, "the second starts after 0.2 s");
+    }
+
+    /// R8-L2 (macOS): a stored test result is not announced again on a revisit; only a result that just arrived is live.
+    #[test]
+    fn stored_test_result_is_announced_once() {
+        use egui::accesskit::Live;
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        let live = |s: &Session, st: &mut UiState| s.frame(st, &be, vec![]).iter().filter(|(_, n)| n.live() == Some(Live::Polite) && (n.label() == Some(t("common.connected").as_ref()) || n.value() == Some(t("common.connected").as_ref()))).count();
+        st.tab = Tab::Settings;
+        st.probe_result = Some(Ok(())); st.probe_fresh = true;
+        assert_eq!(live(&s, &mut st), 1, "a new result is spoken");
+        assert_eq!(live(&s, &mut st), 0, "and not again while it stays");
+        st.tab = Tab::Dashboard; live(&s, &mut st); st.tab = Tab::Settings;
+        assert_eq!(live(&s, &mut st), 0, "nor on a revisit");
+    }
+
+    /// R8-L4 + R8-L3: Start hands the keyboard to the Dashboard tab, and Enter on a tab says "selected" through the hidden live note.
+    #[test]
+    fn start_focuses_the_main_screen_and_enter_on_a_tab_says_selected() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let (wiz, main) = (Fake { configured: false, ..dash() }, dash());
+        let (s, mut st) = (Session::new(), UiState::new());
+        st.focus_pending = false;
+        s.frame(&mut st, &wiz, vec![]); s.frame(&mut st, &wiz, vec![]);
+        s.ctx.memory_mut(|m| m.surrender_focus(m.focused().unwrap_or(egui::Id::NULL)));
+        for _ in 0..3 { s.frame(&mut st, &main, vec![]); }
+        assert!(s.ctx.memory(|m| m.focused()).is_some(), "the main screen has keyboard focus after Start");
+        s.frame(&mut st, &main, key(egui::Key::Tab));
+        s.frame(&mut st, &main, vec![]);
+        s.frame(&mut st, &main, key(egui::Key::Enter));
+        assert!(st.tab == Tab::Settings);
+        let said = labels(&s.frame(&mut st, &main, vec![]));
+        assert!(said.iter().any(|l| *l == t("common.selected")), "{said:?}");
+    }
+
 }

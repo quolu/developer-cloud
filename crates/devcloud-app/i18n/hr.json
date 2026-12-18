@@ -134,6 +134,8 @@
  "err.generic": "Nešto je pošlo po zlu: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: datoteke zapisane tijekom vraćanja sačuvane su u {folder}",
+ "common.selected": "odabrano",
  "log.config_updated": "Postavke su ažurirane.",
  "log.paused": "Premještanje neaktivnih mapa je pauzirano.",
  "log.resumed": "Premještanje neaktivnih mapa je nastavljeno.",

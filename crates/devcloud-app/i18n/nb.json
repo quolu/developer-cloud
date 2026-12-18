@@ -134,6 +134,8 @@
  "err.generic": "Noe gikk galt: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: filer skrevet under gjenopprettingen ble beholdt i {folder}",
+ "common.selected": "valgt",
  "log.config_updated": "Innstillingene ble oppdatert.",
  "log.paused": "Flytting av inaktive mapper ble satt på pause.",
  "log.resumed": "Flytting av inaktive mapper ble gjenopptatt.",

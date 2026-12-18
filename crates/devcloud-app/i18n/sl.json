@@ -134,6 +134,8 @@
  "err.generic": "Nekaj je šlo narobe: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: datoteke, zapisane med obnovitvijo, so ohranjene v {folder}",
+ "common.selected": "izbrano",
  "log.config_updated": "Nastavitve so posodobljene.",
  "log.paused": "Premikanje nedejavnih map je začasno ustavljeno.",
  "log.resumed": "Premikanje nedejavnih map se je nadaljevalo.",

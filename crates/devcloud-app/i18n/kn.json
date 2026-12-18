@@ -134,6 +134,8 @@
  "err.generic": "ಏನೋ ತಪ್ಪಾಯಿತು: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: ಮರುಸ್ಥಾಪನೆಯ ಸಮಯದಲ್ಲಿ ಬರೆದ ಫೈಲ್‌ಗಳನ್ನು {folder} ನಲ್ಲಿ ಇರಿಸಲಾಗಿದೆ",
+ "common.selected": "ಆಯ್ಕೆಮಾಡಲಾಗಿದೆ",
  "log.config_updated": "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ.",
  "log.paused": "ನಿಷ್ಕ್ರಿಯ ಫೋಲ್ಡರ್‌ಗಳನ್ನು ಸರಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಲಾಗಿದೆ.",
  "log.resumed": "ನಿಷ್ಕ್ರಿಯ ಫೋಲ್ಡರ್‌ಗಳನ್ನು ಸರಿಸುವುದನ್ನು ಮುಂದುವರಿಸಲಾಗಿದೆ.",

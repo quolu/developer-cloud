@@ -134,6 +134,8 @@
  "err.generic": "Coś poszło nie tak: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: pliki zapisane podczas przywracania zachowano w {folder}",
+ "common.selected": "wybrano",
  "log.config_updated": "Ustawienia zostały zaktualizowane.",
  "log.paused": "Przenoszenie nieaktywnych folderów zostało wstrzymane.",
  "log.resumed": "Przenoszenie nieaktywnych folderów zostało wznowione.",

@@ -134,6 +134,8 @@
  "err.generic": "Algo deu errado: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: os arquivos gravados durante a restauração foram mantidos em {folder}",
+ "common.selected": "selecionado",
  "log.config_updated": "As configurações foram atualizadas.",
  "log.paused": "A movimentação de pastas inativas foi pausada.",
  "log.resumed": "A movimentação de pastas inativas foi retomada.",

@@ -134,6 +134,8 @@
  "err.generic": "Κάτι πήγε στραβά: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: τα αρχεία που γράφτηκαν κατά την επαναφορά διατηρήθηκαν στο {folder}",
+ "common.selected": "επιλέχθηκε",
  "log.config_updated": "Η ρύθμιση ενημερώθηκε.",
  "log.paused": "Η μετακίνηση των αδρανών φακέλων τέθηκε σε παύση.",
  "log.resumed": "Η μετακίνηση των αδρανών φακέλων συνεχίστηκε.",

@@ -134,6 +134,8 @@
  "err.generic": "Ceva nu a mers bine: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: fișierele scrise în timpul restaurării au fost păstrate în {folder}",
+ "common.selected": "selectat",
  "log.config_updated": "Setările au fost actualizate.",
  "log.paused": "Mutarea dosarelor inactive a fost pusă pe pauză.",
  "log.resumed": "Mutarea dosarelor inactive a fost reluată.",

@@ -134,6 +134,8 @@
  "err.generic": "काहीतरी चुकले: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: पुनर्संचयादरम्यान लिहिलेल्या फाइल्स {folder} मध्ये ठेवल्या",
+ "common.selected": "निवडले",
  "log.config_updated": "सेटिंग्ज अद्ययावत केल्या.",
  "log.paused": "निष्क्रिय फोल्डर हलवणे थांबवले.",
  "log.resumed": "निष्क्रिय फोल्डर हलवणे पुन्हा सुरू केले.",

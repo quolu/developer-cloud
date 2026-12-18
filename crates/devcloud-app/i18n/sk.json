@@ -134,6 +134,8 @@
  "err.generic": "Niečo sa pokazilo: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: súbory zapísané počas obnovy boli zachované v priečinku {folder}",
+ "common.selected": "vybrané",
  "log.config_updated": "Nastavenia boli aktualizované.",
  "log.paused": "Presúvanie nečinných priečinkov bolo pozastavené.",
  "log.resumed": "Presúvanie nečinných priečinkov bolo obnovené.",

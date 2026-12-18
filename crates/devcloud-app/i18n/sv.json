@@ -134,6 +134,8 @@
  "err.generic": "Något gick fel: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: filer som skrevs under återställningen sparades i {folder}",
+ "common.selected": "vald",
  "log.config_updated": "Inställningarna uppdaterades.",
  "log.paused": "Flytten av inaktiva mappar pausades.",
  "log.resumed": "Flytten av inaktiva mappar återupptogs.",

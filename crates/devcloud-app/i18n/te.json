@@ -134,6 +134,8 @@
  "err.generic": "ఏదో తప్పు జరిగింది: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: పునరుద్ధరణ సమయంలో రాసిన ఫైళ్లు {folder}లో ఉంచబడ్డాయి",
+ "common.selected": "ఎంచుకున్నారు",
  "log.config_updated": "సెట్టింగ్‌లు అప్‌డేట్ చేయబడ్డాయి.",
  "log.paused": "నిష్క్రియ ఫోల్డర్ల తరలింపు నిలిపివేయబడింది.",
  "log.resumed": "నిష్క్రియ ఫోల్డర్ల తరలింపు తిరిగి ప్రారంభమైంది.",

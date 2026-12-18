@@ -134,6 +134,8 @@
  "err.generic": "कुछ गड़बड़ हो गई: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: पुनर्स्थापना के दौरान लिखी गई फ़ाइलें {folder} में रखी गईं",
+ "common.selected": "चयनित",
  "log.config_updated": "सेटिंग अपडेट की गईं।",
  "log.paused": "निष्क्रिय फ़ोल्डरों का हटाना रोक दिया गया।",
  "log.resumed": "निष्क्रिय फ़ोल्डरों का हटाना फिर शुरू किया गया।",

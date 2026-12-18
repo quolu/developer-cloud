@@ -134,6 +134,8 @@
  "err.generic": "Bir şeyler ters gitti: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: geri yükleme sırasında yazılan dosyalar {folder} içinde saklandı",
+ "common.selected": "seçildi",
  "log.config_updated": "Ayarlar güncellendi.",
  "log.paused": "Boştaki klasörlerin taşınması duraklatıldı.",
  "log.resumed": "Boştaki klasörlerin taşınması sürdürüldü.",

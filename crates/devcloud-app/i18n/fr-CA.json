@@ -134,6 +134,8 @@
  "err.generic": "Un problème s’est produit : {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project} : les fichiers écrits pendant la restauration ont été conservés dans {folder}",
+ "common.selected": "sélectionné",
  "log.config_updated": "Les paramètres ont été mis à jour.",
  "log.paused": "Le déplacement des dossiers inactifs a été mis en pause.",
  "log.resumed": "Le déplacement des dossiers inactifs a été repris.",

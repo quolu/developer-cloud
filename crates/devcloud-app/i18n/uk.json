@@ -134,6 +134,8 @@
  "err.generic": "Щось пішло не так: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: файли, записані під час відновлення, збережено в {folder}",
+ "common.selected": "вибрано",
  "log.config_updated": "Налаштування оновлено.",
  "log.paused": "Перенесення неактивних папок призупинено.",
  "log.resumed": "Перенесення неактивних папок відновлено.",

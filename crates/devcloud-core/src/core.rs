@@ -344,7 +344,7 @@ impl Core {
             };
             if let Err(err) = moved { self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }); }
         }
-        if let Some(r) = recovered { self.events.emit(Event::Error { project: project.into(), message: format!("files written during the restore were kept in {}", r.display()), code: "io".into() }); }
+        if let Some(r) = recovered { self.events.emit(Event::Error { project: project.into(), message: r.display().to_string(), code: "recovered".into() }); }
         if let Err(err) = fs::remove_dir(staged) { self.events.emit(Event::Error { project: project.into(), message: format!("restore cleanup left {}: {err}", staged.display()), code: "io".into() }); }
     }
 

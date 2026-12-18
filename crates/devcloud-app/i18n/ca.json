@@ -134,6 +134,8 @@
  "err.generic": "Alguna cosa ha anat malament: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: els fitxers escrits durant la restauració s'han conservat a {folder}",
+ "common.selected": "seleccionat",
  "log.config_updated": "S'ha actualitzat la configuració.",
  "log.paused": "S'ha posat en pausa el trasllat de carpetes inactives.",
  "log.resumed": "S'ha represa el trasllat de carpetes inactives.",

@@ -134,6 +134,8 @@
  "err.generic": "Qualcosa è andato storto: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: i file scritti durante il ripristino sono stati conservati in {folder}",
+ "common.selected": "selezionato",
  "log.config_updated": "Le impostazioni sono state aggiornate.",
  "log.paused": "Lo spostamento delle cartelle inattive è stato sospeso.",
  "log.resumed": "Lo spostamento delle cartelle inattive è ripreso.",

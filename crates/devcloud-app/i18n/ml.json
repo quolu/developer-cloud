@@ -134,6 +134,8 @@
  "err.generic": "എന്തോ കുഴപ്പം സംഭവിച്ചു: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: പുനഃസ്ഥാപിക്കുന്നതിനിടെ എഴുതിയ ഫയലുകൾ {folder} ൽ സൂക്ഷിച്ചു",
+ "common.selected": "തിരഞ്ഞെടുത്തു",
  "log.config_updated": "ക്രമീകരണങ്ങൾ അപ്ഡേറ്റ് ചെയ്തു.",
  "log.paused": "നിഷ്ക്രിയ ഫോൾഡറുകൾ മാറ്റുന്നത് താൽക്കാലികമായി നിർത്തി.",
  "log.resumed": "നിഷ്ക്രിയ ഫോൾഡറുകൾ മാറ്റുന്നത് പുനരാരംഭിച്ചു.",

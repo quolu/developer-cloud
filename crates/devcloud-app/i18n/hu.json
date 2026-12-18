@@ -134,6 +134,8 @@
  "err.generic": "Valami elromlott: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: a visszaállítás közben írt fájlokat a(z) {folder} mappában őriztük meg",
+ "common.selected": "kiválasztva",
  "log.config_updated": "A beállítások frissültek.",
  "log.paused": "A tétlen mappák áthelyezése szünetel.",
  "log.resumed": "A tétlen mappák áthelyezése folytatódott.",

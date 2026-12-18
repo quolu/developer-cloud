@@ -134,6 +134,8 @@
  "err.generic": "Terjadi kesalahan: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: berkas yang ditulis selama pemulihan disimpan di {folder}",
+ "common.selected": "dipilih",
  "log.config_updated": "Pengaturan telah diperbarui.",
  "log.paused": "Pemindahan folder yang menganggur dijeda.",
  "log.resumed": "Pemindahan folder yang menganggur dilanjutkan.",

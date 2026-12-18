@@ -134,6 +134,8 @@
  "err.generic": "Sesuatu telah berlaku: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: fail yang ditulis semasa pemulihan disimpan dalam {folder}",
+ "common.selected": "dipilih",
  "log.config_updated": "Tetapan telah dikemas kini.",
  "log.paused": "Pemindahan folder yang tidak aktif telah dijeda.",
  "log.resumed": "Pemindahan folder yang tidak aktif telah disambung semula.",

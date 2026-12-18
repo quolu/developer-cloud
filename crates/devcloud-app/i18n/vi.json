@@ -134,6 +134,8 @@
  "err.generic": "Đã xảy ra lỗi: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: các tệp được ghi trong lúc khôi phục đã được giữ lại trong {folder}",
+ "common.selected": "đã chọn",
  "log.config_updated": "Đã cập nhật cài đặt.",
  "log.paused": "Đã tạm dừng chuyển các thư mục không dùng.",
  "log.resumed": "Đã tiếp tục chuyển các thư mục không dùng.",

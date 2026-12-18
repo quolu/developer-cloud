@@ -134,6 +134,8 @@
  "err.generic": "發生了一些問題：{detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}：還原期間寫入的檔案已保留在 {folder}",
+ "common.selected": "已選取",
  "log.config_updated": "設定已更新。",
  "log.paused": "已暫停移動閒置資料夾。",
  "log.resumed": "已恢復移動閒置資料夾。",

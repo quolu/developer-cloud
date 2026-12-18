@@ -134,6 +134,8 @@
  "err.generic": "Er is iets misgegaan: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: tijdens het herstellen geschreven bestanden zijn bewaard in {folder}",
+ "common.selected": "geselecteerd",
  "log.config_updated": "De instellingen zijn bijgewerkt.",
  "log.paused": "Het verplaatsen van inactieve mappen is gepauzeerd.",
  "log.resumed": "Het verplaatsen van inactieve mappen is hervat.",

@@ -134,6 +134,8 @@
  "err.generic": "出了点问题：{detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}：恢复期间写入的文件已保留在 {folder}",
+ "common.selected": "已选择",
  "log.config_updated": "设置已更新。",
  "log.paused": "已暂停移动闲置文件夹。",
  "log.resumed": "已恢复移动闲置文件夹。",

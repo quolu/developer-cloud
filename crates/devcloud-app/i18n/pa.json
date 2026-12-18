@@ -134,6 +134,8 @@
  "err.generic": "ਕੁਝ ਗਲਤ ਹੋ ਗਿਆ: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: ਬਹਾਲੀ ਦੌਰਾਨ ਲਿਖੀਆਂ ਫ਼ਾਈਲਾਂ {folder} ਵਿੱਚ ਰੱਖੀਆਂ ਗਈਆਂ",
+ "common.selected": "ਚੁਣਿਆ ਗਿਆ",
  "log.config_updated": "ਸੈਟਿੰਗਾਂ ਅੱਪਡੇਟ ਕੀਤੀਆਂ ਗਈਆਂ।",
  "log.paused": "ਨਿਸ਼ਕਿਰਿਆ ਫੋਲਡਰ ਭੇਜਣਾ ਰੋਕਿਆ ਗਿਆ।",
  "log.resumed": "ਨਿਸ਼ਕਿਰਿਆ ਫੋਲਡਰ ਭੇਜਣਾ ਮੁੜ ਚਾਲੂ ਕੀਤਾ ਗਿਆ।",

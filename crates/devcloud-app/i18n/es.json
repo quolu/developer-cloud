@@ -134,6 +134,8 @@
  "err.generic": "Algo ha salido mal: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
+ "log.recovered": "{project}: los archivos escritos durante la restauración se conservaron en {folder}",
+ "common.selected": "seleccionado",
  "log.config_updated": "Se han actualizado los ajustes.",
  "log.paused": "Se ha pausado el traslado de carpetas inactivas.",
  "log.resumed": "Se ha reanudado el traslado de carpetas inactivas.",
