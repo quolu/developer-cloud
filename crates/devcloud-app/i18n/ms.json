@@ -33,7 +33,7 @@
  "wizard.intro2": "• Folder yang sedang digunakan kekal sebagai folder tempatan biasa pada cakera anda.",
  "wizard.intro3": "• Folder yang tidak aktif dibungkus menjadi satu arkib (hanya salinan terkini disimpan: tiada sejarah, tiada sandaran) dan dipadam daripada peranti.",
  "wizard.intro4": "• Membuka folder yang tidak aktif, daripada mana-mana aplikasi atau terminal, memulihkannya secara automatik. Anda hanya perlu menunggu seketika.",
- "wizard.macos_note": "Nota macOS: kali pertama setiap aplikasi (Terminal, Xcode, editor…) membuka folder yang tidak aktif, macOS bertanya sekali sama ada ia boleh mengakses volum rangkaian. Pilih Benarkan; macOS mengingatinya bagi setiap aplikasi.",
+ "wizard.macos_note": "Nota macOS: kali pertama setiap aplikasi (Terminal, Xcode, editor…) membuka folder yang tidak aktif, macOS bertanya sekali sama ada ia boleh mengakses volum rangkaian. Pilih Benarkan; macOS mengingatinya bagi setiap aplikasi. Jika sesuatu app ditolak, benarkannya dalam Tetapan Sistem > Privasi & Keselamatan. Tetingkap Finder yang memaparkan folder itu akan tertutup apabila dipulihkan.",
  "wizard.privacy": "Tiada apa-apa dihantar ke mana-mana: tiada akaun, tiada telemetri. Kata laluan hanya disimpan dalam storan selamat sistem anda.",
  "wizard.root_prompt": "Folder manakah yang menyimpan projek anda? Setiap folder terus di dalamnya diurus.",
  "wizard.protected": "Folder ini dipautkan kepada salinan kerja lain dan akan disimpan secara tempatan secara automatik:",

@@ -33,7 +33,7 @@
  "wizard.intro2": "• A használatban lévő mappák ugyanúgy helyi mappák maradnak a lemezen.",
  "wizard.intro3": "• A tétlen mappák egyetlen archívumba kerülnek (csak a legfrissebb példány marad meg: nincs előzmény, nincs biztonsági mentés), és helyben törlődnek.",
  "wizard.intro4": "• Egy tétlen mappa megnyitása bármely alkalmazásból vagy terminálból automatikusan visszaállítja azt. Várnia kell egy kicsit; más dolga nincs.",
- "wizard.macos_note": "macOS-megjegyzés: amikor egy alkalmazás (Terminal, Xcode, szerkesztő…) először nyit meg tétlen mappát, a macOS egyszer megkérdezi, hozzáférhet-e a hálózati kötethez. Válassza az Engedélyezés lehetőséget; a macOS alkalmazásonként megjegyzi.",
+ "wizard.macos_note": "macOS-megjegyzés: amikor egy alkalmazás (Terminal, Xcode, szerkesztő…) először nyit meg tétlen mappát, a macOS egyszer megkérdezi, hozzáférhet-e a hálózati kötethez. Válassza az Engedélyezés lehetőséget; a macOS alkalmazásonként megjegyzi. Ha egy alkalmazást elutasít a rendszer, engedélyezze a Rendszerbeállítások > Adatvédelem és biztonság alatt. A mappát megjelenítő Finder-ablak a visszaállításkor bezárul.",
  "wizard.privacy": "Semmi sem kerül sehová: nincs fiók, nincs telemetria. A jelszavak csak a rendszer biztonságos tárolójába kerülnek.",
  "wizard.root_prompt": "Melyik mappában vannak a projektjei? A közvetlenül benne lévő mappákat kezeli a program.",
  "wizard.protected": "Ezek egy másik munkapéldányhoz kapcsolódnak, és automatikusan helyiek maradnak:",

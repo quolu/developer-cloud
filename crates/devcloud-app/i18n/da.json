@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mapper i brug forbliver almindelige lokale mapper på din disk.",
  "wizard.intro3": "• Inaktive mapper pakkes i ét arkiv (kun den nyeste kopi gemmes: ingen historik, ingen sikkerhedskopier) og fjernes lokalt.",
  "wizard.intro4": "• Åbner du en inaktiv mappe fra en vilkårlig app eller terminal, gendannes den automatisk. Du venter et øjeblik; mere skal du ikke gøre.",
- "wizard.macos_note": "Bemærkning om macOS: første gang hver app (Terminal, Xcode, en editor…) åbner en inaktiv mappe, spørger macOS én gang, om den må tilgå et netværksdrev. Vælg Tillad; macOS husker det for hver app.",
+ "wizard.macos_note": "Bemærkning om macOS: første gang hver app (Terminal, Xcode, en editor…) åbner en inaktiv mappe, spørger macOS én gang, om den må tilgå et netværksdrev. Vælg Tillad; macOS husker det for hver app. Hvis en app afvises, så tillad den i Systemindstillinger > Anonymitet og sikkerhed. Et Finder-vindue, der viser mappen, lukkes ved gendannelsen.",
  "wizard.privacy": "Intet sendes nogen steder: ingen konto, ingen telemetri. Adgangskoder går kun til systemets sikre lager.",
  "wizard.root_prompt": "Hvilken mappe indeholder dine projekter? Hver mappe direkte i den administreres.",
  "wizard.protected": "Disse er knyttet til en anden arbejdskopi og holdes automatisk lokale:",

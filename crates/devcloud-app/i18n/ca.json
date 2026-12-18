@@ -33,7 +33,7 @@
  "wizard.intro2": "• Les carpetes en ús continuen sent carpetes locals normals al disc.",
  "wizard.intro3": "• Les carpetes inactives s'empaqueten en un únic arxiu (només es conserva l'última còpia: sense historial ni còpies de seguretat) i s'eliminen en local.",
  "wizard.intro4": "• En obrir una carpeta inactiva, des de qualsevol aplicació o terminal, es restaura automàticament. Cal esperar un moment; no cal fer res més.",
- "wizard.macos_note": "Nota per a macOS: la primera vegada que cada aplicació (Terminal, Xcode, un editor…) obre una carpeta inactiva, macOS us pregunta una vegada si pot accedir a un volum de xarxa. Trieu Permet; macOS ho recorda per a cada aplicació.",
+ "wizard.macos_note": "Nota per a macOS: la primera vegada que cada aplicació (Terminal, Xcode, un editor…) obre una carpeta inactiva, macOS us pregunta una vegada si pot accedir a un volum de xarxa. Trieu Permet; macOS ho recorda per a cada aplicació. Si una app es rebutja, permeteu-la a Configuració del Sistema > Privadesa i seguretat. Una finestra del Finder que mostri la carpeta es tanca en restaurar-la.",
  "wizard.privacy": "No s'envia res enlloc: sense compte ni telemetria. Les contrasenyes només van a l'emmagatzematge segur del sistema.",
  "wizard.root_prompt": "Quina carpeta conté els vostres projectes? Es gestiona cada carpeta que hi ha directament a dins.",
  "wizard.protected": "Aquestes estan enllaçades a una altra còpia de treball i es mantindran en local automàticament:",

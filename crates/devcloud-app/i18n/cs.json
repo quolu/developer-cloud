@@ -33,7 +33,7 @@
  "wizard.intro2": "• Složky, které používáte, zůstávají běžnými místními složkami na disku.",
  "wizard.intro3": "• Nečinné složky se zabalí do jednoho archivu (uchovává se jen nejnovější kopie: žádná historie ani zálohy) a lokálně se odstraní.",
  "wizard.intro4": "• Otevření nečinné složky z libovolné aplikace či terminálu ji automaticky obnoví. Chvíli počkáte; nic dalšího není potřeba.",
- "wizard.macos_note": "Poznámka k macOS: když každá aplikace (Terminal, Xcode, editor…) poprvé otevře nečinnou složku, macOS se jednou zeptá, zda smí přistupovat k síťovému svazku. Zvolte Povolit; macOS si to pamatuje pro každou aplikaci.",
+ "wizard.macos_note": "Poznámka k macOS: když každá aplikace (Terminal, Xcode, editor…) poprvé otevře nečinnou složku, macOS se jednou zeptá, zda smí přistupovat k síťovému svazku. Zvolte Povolit; macOS si to pamatuje pro každou aplikaci. Pokud je aplikace odmítnuta, povolte ji v Nastavení systému > Soukromí a zabezpečení. Okno Finderu zobrazující složku se při obnově zavře.",
  "wizard.privacy": "Nic se nikam neodesílá: žádný účet, žádná telemetrie. Hesla jdou jen do zabezpečeného úložiště vašeho systému.",
  "wizard.root_prompt": "Která složka obsahuje vaše projekty? Spravuje se každá složka přímo v ní.",
  "wizard.protected": "Tyto složky jsou propojeny s jinou pracovní kopií a automaticky zůstanou lokální:",

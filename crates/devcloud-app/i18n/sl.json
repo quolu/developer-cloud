@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mape v uporabi ostanejo navadne lokalne mape na vašem disku.",
  "wizard.intro3": "• Nedejavne mape se zapakirajo v en arhiv (ohrani se le najnovejša kopija: brez zgodovine, brez varnostnih kopij) in lokalno odstranijo.",
  "wizard.intro4": "• Odprtje nedejavne mape iz katere koli aplikacije ali terminala jo samodejno obnovi. Počakate trenutek; nič drugega ni treba storiti.",
- "wizard.macos_note": "Opomba za macOS: ko vsaka aplikacija (Terminal, Xcode, urejevalnik …) prvič odpre nedejavno mapo, macOS enkrat vpraša, ali lahko dostopa do omrežnega nosilca. Izberite Dovoli; macOS si to zapomni za vsako aplikacijo.",
+ "wizard.macos_note": "Opomba za macOS: ko vsaka aplikacija (Terminal, Xcode, urejevalnik …) prvič odpre nedejavno mapo, macOS enkrat vpraša, ali lahko dostopa do omrežnega nosilca. Izberite Dovoli; macOS si to zapomni za vsako aplikacijo. Če je aplikacija zavrnjena, jo dovolite v Sistemskih nastavitvah > Zasebnost in varnost. Okno Finderja, ki prikazuje mapo, se ob obnovi zapre.",
  "wizard.privacy": "Nič se ne pošilja nikamor: brez računa, brez telemetrije. Gesla gredo samo v varno shrambo vašega sistema.",
  "wizard.root_prompt": "Katera mapa vsebuje vaše projekte? Vsaka mapa neposredno v njej je upravljana.",
  "wizard.protected": "Te so povezane z drugo delovno kopijo in bodo samodejno ostale lokalne:",

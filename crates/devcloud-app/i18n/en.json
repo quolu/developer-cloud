@@ -33,7 +33,7 @@
  "wizard.intro2": "• Folders in use stay normal local folders on your disk.",
  "wizard.intro3": "• Idle folders are packed into one archive (only the latest copy is kept: no history, no backups) and removed locally.",
  "wizard.intro4": "• Opening an idle folder, from any app or terminal, restores it automatically. You wait a moment; nothing else to do.",
- "wizard.macos_note": "macOS note: the first time each app (Terminal, Xcode, an editor…) opens an idle folder, macOS asks once whether it may access a network volume. Choose Allow; macOS remembers it per app.",
+ "wizard.macos_note": "macOS note: the first time each app (Terminal, Xcode, an editor…) opens an idle folder, macOS asks once whether it may access a network volume. Choose Allow; macOS remembers it per app. If an app is refused, allow it in System Settings > Privacy & Security. A Finder window showing the folder closes when it is restored.",
  "wizard.privacy": "Nothing is sent anywhere: no account, no telemetry. Passwords go only to your system's secure storage.",
  "wizard.root_prompt": "Which folder holds your projects? Every folder directly inside it is managed.",
  "wizard.protected": "These are linked to another working copy and will be kept local automatically:",

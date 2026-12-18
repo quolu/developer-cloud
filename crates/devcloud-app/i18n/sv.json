@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mappar i bruk förblir vanliga lokala mappar på din disk.",
  "wizard.intro3": "• Overksamma mappar packas i ett arkiv (bara den senaste kopian sparas: ingen historik, inga säkerhetskopior) och tas bort lokalt.",
  "wizard.intro4": "• Att öppna en overksam mapp, från vilken app eller terminal som helst, återställer den automatiskt. Du väntar en stund; inget mer behöver göras.",
- "wizard.macos_note": "Obs för macOS: första gången varje app (Terminal, Xcode, en redigerare …) öppnar en overksam mapp frågar macOS en gång om den får komma åt en nätverksvolym. Välj Tillåt; macOS kommer ihåg det per app.",
+ "wizard.macos_note": "Obs för macOS: första gången varje app (Terminal, Xcode, en redigerare …) öppnar en overksam mapp frågar macOS en gång om den får komma åt en nätverksvolym. Välj Tillåt; macOS kommer ihåg det per app. Om en app nekas, tillåt den i Systeminställningar > Integritet och säkerhet. Ett Finder-fönster som visar mappen stängs vid återställningen.",
  "wizard.privacy": "Inget skickas någonstans: inget konto, ingen telemetri. Lösenord går bara till systemets säkra lagring.",
  "wizard.root_prompt": "Vilken mapp innehåller dina projekt? Varje mapp direkt i den hanteras.",
  "wizard.protected": "Dessa är länkade till en annan arbetskopia och behålls automatiskt lokalt:",

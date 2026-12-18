@@ -64,6 +64,7 @@ fn main() {
         }
         #[cfg(windows)]
         if a[0] == "unregister" { return gate_windows::WindowsGate::unregister(&cfg.developer_root); }
+        if let Some(m) = devcloud_core::control::path_problem(&cfg.state_dir) { return Err(devcloud_core::Error::State(m)); }
         if let Ok(mut cl) = Client::connect(&cfg.state_dir) { if via_daemon(&mut cl, &a[0], a.get(1))? { return Ok(()); } }
         // No daemon: state and archive only; gated restore/evict need the daemon (`serve`).
         let core = Core::offline(cfg, Arc::new(MarkerGate))?;

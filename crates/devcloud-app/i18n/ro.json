@@ -33,7 +33,7 @@
  "wizard.intro2": "• Dosarele în uz rămân dosare locale obișnuite pe disc.",
  "wizard.intro3": "• Dosarele inactive sunt împachetate într-o singură arhivă (se păstrează doar ultima copie: fără istoric, fără copii de rezervă) și eliminate local.",
  "wizard.intro4": "• Deschiderea unui dosar inactiv, din orice aplicație sau terminal, îl restaurează automat. Așteptați puțin; nu mai aveți nimic de făcut.",
- "wizard.macos_note": "Notă macOS: prima dată când fiecare aplicație (Terminal, Xcode, un editor…) deschide un dosar inactiv, macOS întreabă o singură dată dacă are voie să acceseze un volum de rețea. Alegeți Permite; macOS reține alegerea pentru fiecare aplicație.",
+ "wizard.macos_note": "Notă macOS: prima dată când fiecare aplicație (Terminal, Xcode, un editor…) deschide un dosar inactiv, macOS întreabă o singură dată dacă are voie să acceseze un volum de rețea. Alegeți Permite; macOS reține alegerea pentru fiecare aplicație. Dacă o aplicație este refuzată, permite-o în Setări de sistem > Confidențialitate și securitate. O fereastră Finder care arată folderul se închide la restaurare.",
  "wizard.privacy": "Nimic nu este trimis nicăieri: fără cont, fără telemetrie. Parolele ajung doar în stocarea securizată a sistemului.",
  "wizard.root_prompt": "Care dosar conține proiectele dvs.? Fiecare dosar aflat direct în el este gestionat.",
  "wizard.protected": "Acestea sunt legate de o altă copie de lucru și vor fi păstrate automat local:",

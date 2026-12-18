@@ -33,7 +33,7 @@
  "wizard.intro2": "• Las carpetas en uso siguen siendo carpetas locales normales en tu disco.",
  "wizard.intro3": "• Las carpetas inactivas se empaquetan en un solo archivo (solo se conserva la última copia: sin historial ni respaldos) y se eliminan de la computadora.",
  "wizard.intro4": "• Al abrir una carpeta inactiva desde cualquier app o terminal, se restaura automáticamente. Solo esperas un momento; no hay nada más que hacer.",
- "wizard.macos_note": "Nota sobre macOS: la primera vez que cada app (Terminal, Xcode, un editor…) abre una carpeta inactiva, macOS pregunta una sola vez si puede acceder a un volumen de red. Elige Permitir; macOS lo recuerda para cada app.",
+ "wizard.macos_note": "Nota sobre macOS: la primera vez que cada app (Terminal, Xcode, un editor…) abre una carpeta inactiva, macOS pregunta una sola vez si puede acceder a un volumen de red. Elige Permitir; macOS lo recuerda para cada app. Si una app es rechazada, permítela en Configuración del Sistema > Privacidad y seguridad. Una ventana del Finder que muestre la carpeta se cierra al restaurarla.",
  "wizard.privacy": "No se envía nada a ningún lado: sin cuenta y sin telemetría. Las contraseñas solo van al almacenamiento seguro del sistema.",
  "wizard.root_prompt": "¿Qué carpeta contiene tus proyectos? Se gestionan todas las carpetas que estén directamente dentro de ella.",
  "wizard.protected": "Estas carpetas están vinculadas a otra copia de trabajo y se mantendrán en local automáticamente:",

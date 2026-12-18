@@ -33,7 +33,7 @@
  "wizard.intro2": "• Käytössä olevat kansiot pysyvät tavallisina paikallisina kansioina levylläsi.",
  "wizard.intro3": "• Joutilaat kansiot pakataan yhdeksi arkistoksi (vain uusin kopio säilyy: ei historiaa, ei varmuuskopioita) ja poistetaan paikallisesti.",
  "wizard.intro4": "• Joutilaan kansion avaaminen miltä tahansa sovellukselta tai päätteestä palauttaa sen automaattisesti. Odotat hetken, muuta ei tarvitse tehdä.",
- "wizard.macos_note": "macOS-huomautus: kun jokin sovellus (Terminal, Xcode, editori…) avaa joutilaan kansion ensimmäisen kerran, macOS kysyy kerran, saako se käyttää verkkoasemaa. Valitse Salli; macOS muistaa valinnan sovelluskohtaisesti.",
+ "wizard.macos_note": "macOS-huomautus: kun jokin sovellus (Terminal, Xcode, editori…) avaa joutilaan kansion ensimmäisen kerran, macOS kysyy kerran, saako se käyttää verkkoasemaa. Valitse Salli; macOS muistaa valinnan sovelluskohtaisesti. Jos sovellus evätään, salli se kohdassa Järjestelmäasetukset > Tietosuoja ja turvallisuus. Kansiota näyttävä Finder-ikkuna sulkeutuu palautuksen aikana.",
  "wizard.privacy": "Mitään ei lähetetä minnekään: ei tiliä, ei telemetriaa. Salasanat menevät vain järjestelmäsi suojattuun tallennustilaan.",
  "wizard.root_prompt": "Missä kansiossa projektisi ovat? Kaikkia sen suoraan sisältämiä kansioita hallitaan.",
  "wizard.protected": "Nämä on linkitetty toiseen työkopioon, ja ne pidetään automaattisesti paikallisina:",

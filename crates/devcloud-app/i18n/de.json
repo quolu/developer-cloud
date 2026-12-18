@@ -33,7 +33,7 @@
  "wizard.intro2": "• Ordner in Benutzung bleiben ganz normale lokale Ordner auf Ihrer Festplatte.",
  "wizard.intro3": "• Inaktive Ordner werden in einem einzigen Archiv gebündelt (es wird nur die neueste Kopie behalten: kein Verlauf, keine Backups) und lokal entfernt.",
  "wizard.intro4": "• Wird ein inaktiver Ordner in einer beliebigen App oder im Terminal geöffnet, wird er automatisch wiederhergestellt. Sie warten kurz; sonst ist nichts zu tun.",
- "wizard.macos_note": "Hinweis zu macOS: Wenn eine App (Terminal, Xcode, ein Editor …) zum ersten Mal einen inaktiven Ordner öffnet, fragt macOS einmalig, ob sie auf ein Netzwerkvolume zugreifen darf. Wählen Sie „Erlauben“; macOS merkt es sich für jede App.",
+ "wizard.macos_note": "Hinweis zu macOS: Wenn eine App (Terminal, Xcode, ein Editor …) zum ersten Mal einen inaktiven Ordner öffnet, fragt macOS einmalig, ob sie auf ein Netzwerkvolume zugreifen darf. Wählen Sie „Erlauben“; macOS merkt es sich für jede App. Wird eine App abgelehnt, erlauben Sie sie in Systemeinstellungen > Datenschutz & Sicherheit. Ein Finder-Fenster, das den Ordner zeigt, schließt sich bei der Wiederherstellung.",
  "wizard.privacy": "Es wird nichts irgendwohin gesendet: kein Konto, keine Telemetrie. Passwörter gehen nur in den sicheren Speicher Ihres Systems.",
  "wizard.root_prompt": "In welchem Ordner liegen Ihre Projekte? Jeder Ordner direkt darin wird verwaltet.",
  "wizard.protected": "Diese Ordner sind mit einer anderen Arbeitskopie verknüpft und bleiben automatisch lokal:",

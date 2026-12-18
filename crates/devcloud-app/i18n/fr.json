@@ -33,7 +33,7 @@
  "wizard.intro2": "• Les dossiers en cours d’utilisation restent de simples dossiers locaux sur votre disque.",
  "wizard.intro3": "• Les dossiers inactifs sont regroupés dans une seule archive (seule la dernière copie est conservée : ni historique, ni sauvegardes) et supprimés en local.",
  "wizard.intro4": "• Ouvrir un dossier inactif, depuis n’importe quelle application ou terminal, le restaure automatiquement. Il suffit d’attendre un instant ; rien d’autre à faire.",
- "wizard.macos_note": "Remarque macOS : la première fois que chaque application (Terminal, Xcode, un éditeur…) ouvre un dossier inactif, macOS demande une seule fois si elle peut accéder à un volume réseau. Choisissez Autoriser ; macOS s’en souvient pour chaque application.",
+ "wizard.macos_note": "Remarque macOS : la première fois que chaque application (Terminal, Xcode, un éditeur…) ouvre un dossier inactif, macOS demande une seule fois si elle peut accéder à un volume réseau. Choisissez Autoriser ; macOS s’en souvient pour chaque application. Si une app est refusée, autorisez-la dans Réglages Système > Confidentialité et sécurité. Une fenêtre du Finder affichant le dossier se ferme lors de la restauration.",
  "wizard.privacy": "Rien n’est envoyé ailleurs : pas de compte, pas de télémétrie. Les mots de passe vont uniquement dans le stockage sécurisé de votre système.",
  "wizard.root_prompt": "Quel dossier contient vos projets ? Tous les dossiers situés directement dedans sont gérés.",
  "wizard.protected": "Ces dossiers sont liés à une autre copie de travail et resteront automatiquement en local :",

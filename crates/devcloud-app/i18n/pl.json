@@ -33,7 +33,7 @@
  "wizard.intro2": "• Foldery w użyciu pozostają zwykłymi lokalnymi folderami na Twoim dysku.",
  "wizard.intro3": "• Nieużywane foldery są pakowane w jedno archiwum (zachowywana jest tylko najnowsza kopia: bez historii i kopii zapasowych) i usuwane lokalnie.",
  "wizard.intro4": "• Otwarcie nieużywanego folderu z dowolnej aplikacji lub terminala przywraca go automatycznie. Wystarczy chwilę poczekać, nic więcej nie trzeba robić.",
- "wizard.macos_note": "Uwaga dotycząca macOS: gdy każda aplikacja (Terminal, Xcode, edytor…) po raz pierwszy otwiera nieużywany folder, macOS jednorazowo pyta, czy może uzyskać dostęp do woluminu sieciowego. Wybierz Zezwól; macOS zapamiętuje wybór dla każdej aplikacji.",
+ "wizard.macos_note": "Uwaga dotycząca macOS: gdy każda aplikacja (Terminal, Xcode, edytor…) po raz pierwszy otwiera nieużywany folder, macOS jednorazowo pyta, czy może uzyskać dostęp do woluminu sieciowego. Wybierz Zezwól; macOS zapamiętuje wybór dla każdej aplikacji. Jeśli aplikacja zostanie odrzucona, zezwól jej w Ustawieniach systemowych > Prywatność i ochrona. Okno Findera z tym folderem zamyka się podczas przywracania.",
  "wizard.privacy": "Nic nie jest nigdzie wysyłane: bez konta, bez telemetrii. Hasła trafiają wyłącznie do bezpiecznego magazynu systemu.",
  "wizard.root_prompt": "W którym folderze znajdują się Twoje projekty? Każdy folder bezpośrednio w nim jest zarządzany.",
  "wizard.protected": "Te foldery są powiązane z inną kopią roboczą i automatycznie pozostaną lokalnie:",

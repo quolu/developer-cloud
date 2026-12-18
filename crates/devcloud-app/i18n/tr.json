@@ -33,7 +33,7 @@
  "wizard.intro2": "• Kullanımdaki klasörler diskinizde normal yerel klasörler olarak kalır.",
  "wizard.intro3": "• Boştaki klasörler tek bir arşivde paketlenir (yalnızca en son kopya tutulur: geçmiş yok, yedek yok) ve yerelden kaldırılır.",
  "wizard.intro4": "• Boştaki bir klasörü herhangi bir uygulamadan veya terminalden açmak onu otomatik olarak geri yükler. Kısa bir süre beklersiniz; yapmanız gereken başka bir şey yok.",
- "wizard.macos_note": "macOS notu: her uygulama (Terminal, Xcode, bir düzenleyici…) boştaki bir klasörü ilk kez açtığında macOS, bir ağ birimine erişip erişemeyeceğini bir kez sorar. İzin ver'i seçin; macOS bunu uygulama başına hatırlar.",
+ "wizard.macos_note": "macOS notu: her uygulama (Terminal, Xcode, bir düzenleyici…) boştaki bir klasörü ilk kez açtığında macOS, bir ağ birimine erişip erişemeyeceğini bir kez sorar. İzin ver'i seçin; macOS bunu uygulama başına hatırlar. Bir uygulama reddedilirse Sistem Ayarları > Gizlilik ve Güvenlik bölümünden izin verin. Klasörü gösteren bir Finder penceresi geri yüklenirken kapanır.",
  "wizard.privacy": "Hiçbir yere hiçbir şey gönderilmez: hesap yok, telemetri yok. Parolalar yalnızca sisteminizin güvenli depolamasına gider.",
  "wizard.root_prompt": "Projeleriniz hangi klasörde? Doğrudan içindeki her klasör yönetilir.",
  "wizard.protected": "Bunlar başka bir çalışma kopyasına bağlı olduğundan otomatik olarak yerelde tutulacak:",

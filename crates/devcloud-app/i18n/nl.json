@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mappen in gebruik blijven gewone lokale mappen op je schijf.",
  "wizard.intro3": "• Inactieve mappen worden samengevoegd in één archief (alleen de nieuwste kopie wordt bewaard: geen geschiedenis, geen back-ups) en lokaal verwijderd.",
  "wizard.intro4": "• Een inactieve map openen, vanuit elke app of terminal, herstelt hem automatisch. Je wacht even; verder hoef je niets te doen.",
- "wizard.macos_note": "Opmerking voor macOS: de eerste keer dat elke app (Terminal, Xcode, een editor…) een inactieve map opent, vraagt macOS eenmalig of hij toegang mag krijgen tot een netwerkvolume. Kies Sta toe; macOS onthoudt dit per app.",
+ "wizard.macos_note": "Opmerking voor macOS: de eerste keer dat elke app (Terminal, Xcode, een editor…) een inactieve map opent, vraagt macOS eenmalig of hij toegang mag krijgen tot een netwerkvolume. Kies Sta toe; macOS onthoudt dit per app. Wordt een app geweigerd, sta die dan toe in Systeeminstellingen > Privacy en beveiliging. Een Finder-venster dat de map toont, sluit bij het herstellen.",
  "wizard.privacy": "Er wordt niets verzonden: geen account, geen telemetrie. Wachtwoorden gaan alleen naar de beveiligde opslag van je systeem.",
  "wizard.root_prompt": "Welke map bevat je projecten? Elke map direct daarin wordt beheerd.",
  "wizard.protected": "Deze zijn gekoppeld aan een andere werkkopie en blijven automatisch lokaal:",

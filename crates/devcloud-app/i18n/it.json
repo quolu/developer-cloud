@@ -33,7 +33,7 @@
  "wizard.intro2": "• Le cartelle in uso restano normali cartelle locali sul tuo disco.",
  "wizard.intro3": "• Le cartelle inattive vengono compresse in un unico archivio (si conserva solo l'ultima copia: nessuna cronologia, nessun backup) e rimosse in locale.",
  "wizard.intro4": "• Aprire una cartella inattiva, da qualsiasi app o terminale, la ripristina automaticamente. Basta attendere un attimo, non devi fare altro.",
- "wizard.macos_note": "Nota su macOS: la prima volta che ogni app (Terminal, Xcode, un editor…) apre una cartella inattiva, macOS chiede una sola volta se può accedere a un volume di rete. Scegli Consenti; macOS lo ricorda per ogni app.",
+ "wizard.macos_note": "Nota su macOS: la prima volta che ogni app (Terminal, Xcode, un editor…) apre una cartella inattiva, macOS chiede una sola volta se può accedere a un volume di rete. Scegli Consenti; macOS lo ricorda per ogni app. Se un'app viene rifiutata, consentila in Impostazioni di Sistema > Privacy e sicurezza. Una finestra del Finder che mostra la cartella si chiude durante il ripristino.",
  "wizard.privacy": "Non viene inviato nulla da nessuna parte: nessun account, nessuna telemetria. Le password vanno solo nell'archivio sicuro del sistema.",
  "wizard.root_prompt": "Quale cartella contiene i tuoi progetti? Ogni cartella al suo interno viene gestita.",
  "wizard.protected": "Queste sono collegate a un'altra copia di lavoro e resteranno in locale automaticamente:",

@@ -33,7 +33,7 @@
  "wizard.intro2": "• As pastas em uso continuam sendo pastas locais normais no seu disco.",
  "wizard.intro3": "• As pastas inativas são empacotadas em um único arquivo (só a cópia mais recente é mantida: sem histórico, sem backups) e removidas localmente.",
  "wizard.intro4": "• Abrir uma pasta inativa, em qualquer app ou terminal, a restaura automaticamente. Você espera um instante; não há mais nada a fazer.",
- "wizard.macos_note": "Nota sobre o macOS: na primeira vez que cada app (Terminal, Xcode, um editor…) abre uma pasta inativa, o macOS pergunta uma vez se ele pode acessar um volume de rede. Escolha Permitir; o macOS lembra por app.",
+ "wizard.macos_note": "Nota sobre o macOS: na primeira vez que cada app (Terminal, Xcode, um editor…) abre uma pasta inativa, o macOS pergunta uma vez se ele pode acessar um volume de rede. Escolha Permitir; o macOS lembra por app. Se um app for recusado, permita-o em Ajustes do Sistema > Privacidade e Segurança. Uma janela do Finder que mostra a pasta é fechada na restauração.",
  "wizard.privacy": "Nada é enviado para lugar nenhum: sem conta, sem telemetria. As senhas vão apenas para o armazenamento seguro do seu sistema.",
  "wizard.root_prompt": "Qual pasta contém seus projetos? Todas as pastas diretamente dentro dela são gerenciadas.",
  "wizard.protected": "Estas estão vinculadas a outra cópia de trabalho e serão mantidas localmente de forma automática:",

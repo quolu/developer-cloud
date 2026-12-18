@@ -180,3 +180,14 @@ fn probe_rejects_empty_and_overlapping_remote() {
     cfg.remote_root = d.path().join("missing");
     assert!(devcloud_core::control::probe(&cfg).is_err(), "missing folder");
 }
+
+/// RC9 K15: a state folder whose control socket path is over the Unix limit must report that the daemon cannot be reached, not look like "no daemon".
+#[cfg(unix)]
+#[test]
+fn long_control_socket_path_is_reported() {
+    let long = std::path::PathBuf::from(format!("/tmp/{}", "a".repeat(110)));
+    let m = devcloud_core::control::path_problem(&long).expect("too long");
+    assert!(m.contains("cannot reach the daemon"), "{m}");
+    assert!(Client::connect(&long).is_err());
+    assert!(devcloud_core::control::path_problem(std::path::Path::new("/tmp/short")).is_none());
+}

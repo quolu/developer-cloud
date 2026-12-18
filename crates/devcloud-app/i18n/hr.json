@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mape koje koristite ostaju obične lokalne mape na vašem disku.",
  "wizard.intro3": "• Neaktivne mape pakiraju se u jednu arhivu (čuva se samo najnovija kopija: bez povijesti, bez sigurnosnih kopija) i uklanjaju lokalno.",
  "wizard.intro4": "• Otvaranje neaktivne mape, iz bilo koje aplikacije ili terminala, automatski je vraća. Pričekate trenutak; ništa drugo nije potrebno.",
- "wizard.macos_note": "Napomena za macOS: kad svaka aplikacija (Terminal, Xcode, uređivač…) prvi put otvori neaktivnu mapu, macOS jednom pita smije li pristupiti mrežnom volumenu. Odaberite Dopusti; macOS to pamti po aplikaciji.",
+ "wizard.macos_note": "Napomena za macOS: kad svaka aplikacija (Terminal, Xcode, uređivač…) prvi put otvori neaktivnu mapu, macOS jednom pita smije li pristupiti mrežnom volumenu. Odaberite Dopusti; macOS to pamti po aplikaciji. Ako je aplikacija odbijena, dopustite je u Postavkama sustava > Privatnost i sigurnost. Finderov prozor koji prikazuje mapu zatvara se pri vraćanju.",
  "wizard.privacy": "Ništa se nikamo ne šalje: bez računa, bez telemetrije. Lozinke idu samo u sigurnu pohranu vašeg sustava.",
  "wizard.root_prompt": "Koja mapa sadrži vaše projekte? Svaka mapa izravno u njoj je upravljana.",
  "wizard.protected": "Ove su povezane s drugom radnom kopijom i automatski će ostati lokalne:",

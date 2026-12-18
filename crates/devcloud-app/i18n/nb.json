@@ -33,7 +33,7 @@
  "wizard.intro2": "• Mapper i bruk forblir vanlige lokale mapper på disken din.",
  "wizard.intro3": "• Ubrukte mapper pakkes i ett arkiv (bare den nyeste kopien beholdes: ingen historikk, ingen sikkerhetskopier) og fjernes lokalt.",
  "wizard.intro4": "• Å åpne en ubrukt mappe, fra hvilken som helst app eller terminal, henter den tilbake automatisk. Du venter et øyeblikk; ellers er det ingenting å gjøre.",
- "wizard.macos_note": "Merknad for macOS: første gang hver app (Terminal, Xcode, et redigeringsprogram…) åpner en ubrukt mappe, spør macOS én gang om den får tilgang til et nettverksvolum. Velg Tillat; macOS husker det per app.",
+ "wizard.macos_note": "Merknad for macOS: første gang hver app (Terminal, Xcode, et redigeringsprogram…) åpner en ubrukt mappe, spør macOS én gang om den får tilgang til et nettverksvolum. Velg Tillat; macOS husker det per app. Hvis en app avvises, tillat den i Systeminnstillinger > Personvern og sikkerhet. Et Finder-vindu som viser mappen, lukkes ved gjenopprettingen.",
  "wizard.privacy": "Ingenting sendes noe sted: ingen konto, ingen telemetri. Passord går bare til systemets sikre lagring.",
  "wizard.root_prompt": "Hvilken mappe inneholder prosjektene dine? Hver mappe rett inni den administreres.",
  "wizard.protected": "Disse er koblet til en annen arbeidskopi og beholdes lokalt automatisk:",

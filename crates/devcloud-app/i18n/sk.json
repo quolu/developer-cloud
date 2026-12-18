@@ -33,7 +33,7 @@
  "wizard.intro2": "• Priečinky v používaní zostávajú bežnými lokálnymi priečinkami na vašom disku.",
  "wizard.intro3": "• Nečinné priečinky sa zabalia do jedného archívu (zachováva sa len najnovšia kópia: bez histórie, bez záloh) a lokálne sa odstránia.",
  "wizard.intro4": "• Otvorenie nečinného priečinka z ľubovoľnej aplikácie alebo terminálu ho automaticky obnoví. Chvíľu počkáte; nič iné netreba robiť.",
- "wizard.macos_note": "Poznámka k macOS: keď prvýkrát každá aplikácia (Terminal, Xcode, editor…) otvorí nečinný priečinok, macOS sa raz opýta, či môže pristupovať k sieťovému zväzku. Zvoľte Povoliť; macOS si to pamätá pre každú aplikáciu.",
+ "wizard.macos_note": "Poznámka k macOS: keď prvýkrát každá aplikácia (Terminal, Xcode, editor…) otvorí nečinný priečinok, macOS sa raz opýta, či môže pristupovať k sieťovému zväzku. Zvoľte Povoliť; macOS si to pamätá pre každú aplikáciu. Ak je aplikácia odmietnutá, povoľte ju v Nastaveniach systému > Súkromie a zabezpečenie. Okno Findera zobrazujúce priečinok sa pri obnove zatvorí.",
  "wizard.privacy": "Nič sa nikam neposiela: žiadny účet, žiadna telemetria. Heslá idú iba do zabezpečeného úložiska vášho systému.",
  "wizard.root_prompt": "Ktorý priečinok obsahuje vaše projekty? Spravuje sa každý priečinok priamo v ňom.",
  "wizard.protected": "Tieto sú prepojené s inou pracovnou kópiou a automaticky zostanú lokálne:",
