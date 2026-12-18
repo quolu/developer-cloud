@@ -150,5 +150,8 @@
  "err.db": "應用程式的資料庫發生問題：{detail}",
  "err.json": "無法讀取資料檔案：{detail}",
  "wizard.test_first": "連線測試成功後，才能按「下一步」。",
- "tray.start_failed": "無法啟動：請開啟 Developer Cloud 查看詳細資訊"
+ "tray.start_failed": "無法啟動：請開啟 Developer Cloud 查看詳細資訊",
+ "common.named": "{action}: {name}",
+ "err.changed": "在封存過程中，此資料夾發生了變更，因此未移動任何內容。稍後將再次嘗試。",
+ "err.not_local": "此資料夾目前不處於正常的本機狀態，因此無法封存。"
 }

@@ -150,5 +150,8 @@
  "err.db": "Az alkalmazás adatbázisa hibát jelzett: {detail}",
  "err.json": "Egy adatfájl nem olvasható: {detail}",
  "wizard.test_first": "A Tovább a kapcsolatteszt sikere után válik elérhetővé.",
- "tray.start_failed": "Az indítás nem sikerült: a részletekért nyissa meg a Developer Cloudot"
+ "tray.start_failed": "Az indítás nem sikerült: a részletekért nyissa meg a Developer Cloudot",
+ "common.named": "{action}: {name}",
+ "err.changed": "Ez a mappa az archiválás közben megváltozott, ezért semmi sem lett áthelyezve. Később újra megpróbáljuk.",
+ "err.not_local": "Ez a mappa jelenleg nem a megszokott helyi állapotban van, ezért nem archiválható."
 }

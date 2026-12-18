@@ -150,5 +150,8 @@
  "err.db": "La base de datos de la aplicación reportó un problema: {detail}",
  "err.json": "No se pudo leer un archivo de datos: {detail}",
  "wizard.test_first": "«Siguiente» se activa cuando la prueba de conexión se completa correctamente.",
- "tray.start_failed": "No se pudo iniciar: abre Developer Cloud para ver los detalles"
+ "tray.start_failed": "No se pudo iniciar: abre Developer Cloud para ver los detalles",
+ "common.named": "{action}: {name}",
+ "err.changed": "Esta carpeta cambió mientras se archivaba, por lo que no se movió nada. Se volverá a intentar más tarde.",
+ "err.not_local": "Esta carpeta no se encuentra ahora en su estado local normal, por lo que no se puede archivar."
 }

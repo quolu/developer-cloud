@@ -150,5 +150,8 @@
  "err.db": "Baza podataka aplikacije prijavila je problem: {detail}",
  "err.json": "Podatkovna datoteka nije se mogla pročitati: {detail}",
  "wizard.test_first": "Dalje se otključava nakon uspješnog testa veze.",
- "tray.start_failed": "Pokretanje nije uspjelo: otvorite Developer Cloud za pojedinosti"
+ "tray.start_failed": "Pokretanje nije uspjelo: otvorite Developer Cloud za pojedinosti",
+ "common.named": "{action}: {name}",
+ "err.changed": "Ova je mapa promijenjena tijekom arhiviranja pa ništa nije premješteno. Pokušat će se ponovno kasnije.",
+ "err.not_local": "Ova mapa trenutačno nije u uobičajenom lokalnom stanju pa se ne može arhivirati."
 }

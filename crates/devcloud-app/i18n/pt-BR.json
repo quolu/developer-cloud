@@ -150,5 +150,8 @@
  "err.db": "O banco de dados do app relatou um problema: {detail}",
  "err.json": "Não foi possível ler um arquivo de dados: {detail}",
  "wizard.test_first": "\"Avançar\" é liberado quando o teste de conexão for bem-sucedido.",
- "tray.start_failed": "Não foi possível iniciar: abra o Developer Cloud para ver os detalhes"
+ "tray.start_failed": "Não foi possível iniciar: abra o Developer Cloud para ver os detalhes",
+ "common.named": "{action}: {name}",
+ "err.changed": "Esta pasta foi alterada durante o arquivamento, então nada foi movido. Uma nova tentativa será feita mais tarde.",
+ "err.not_local": "Esta pasta não está no estado local normal no momento, então não pode ser arquivada."
 }

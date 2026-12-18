@@ -55,7 +55,11 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
     // The desktop app stores a generic password (service devcloud-smb:<host>); v1 installs keep an internet password: try both.
     let mut pw = Command::new("security").args(["find-generic-password", "-w", "-a", user, "-s", &format!("devcloud-smb:{host}")]).output()?;
     if !pw.status.success() { pw = Command::new("security").args(["find-internet-password", "-w", "-a", user, "-s", host, "-r", "smb "]).output()?; }
-    if !pw.status.success() { return Err(Error::RemoteUnreachable(format!("keychain: {}", String::from_utf8_lossy(&pw.stderr).trim()))); }
+    if !pw.status.success() {
+        // no stored password: still try (guest / Kerberos / password-less share), the server's own answer decides; -N = never prompt
+        let o = Command::new("mount_smbfs").args(["-N", "-o", "nobrowse"]).arg(&unc).arg(mp).output()?;
+        return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) };
+    }
     let mut c = Command::new("script").args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     let mut i = c.stdin.take().unwrap();

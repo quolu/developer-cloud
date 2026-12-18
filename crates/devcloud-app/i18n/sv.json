@@ -150,5 +150,8 @@
  "err.db": "Appens databas rapporterade ett problem: {detail}",
  "err.json": "En datafil kunde inte läsas: {detail}",
  "wizard.test_first": "Nästa låses upp när anslutningstestet lyckas.",
- "tray.start_failed": "Det gick inte att starta: öppna Developer Cloud för detaljer"
+ "tray.start_failed": "Det gick inte att starta: öppna Developer Cloud för detaljer",
+ "common.named": "{action}: {name}",
+ "err.changed": "Den här mappen ändrades under arkiveringen, så ingenting har flyttats. Ett nytt försök görs senare.",
+ "err.not_local": "Den här mappen är inte i sitt normala lokala tillstånd just nu och kan därför inte arkiveras."
 }

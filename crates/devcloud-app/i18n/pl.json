@@ -150,5 +150,8 @@
  "err.db": "Baza danych aplikacji zgłosiła problem: {detail}",
  "err.json": "Nie udało się odczytać pliku danych: {detail}",
  "wizard.test_first": "Przycisk „Dalej” stanie się dostępny po pomyślnym teście połączenia.",
- "tray.start_failed": "Nie udało się uruchomić: otwórz Developer Cloud, aby zobaczyć szczegóły"
+ "tray.start_failed": "Nie udało się uruchomić: otwórz Developer Cloud, aby zobaczyć szczegóły",
+ "common.named": "{action}: {name}",
+ "err.changed": "Ten folder zmienił się podczas archiwizacji, dlatego nic nie zostało przeniesione. Próba zostanie ponowiona później.",
+ "err.not_local": "Ten folder nie jest obecnie w zwykłym stanie lokalnym, więc nie można go zarchiwizować."
 }

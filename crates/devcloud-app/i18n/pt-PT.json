@@ -150,5 +150,8 @@
  "err.db": "A base de dados da aplicação reportou um problema: {detail}",
  "err.json": "Não foi possível ler um ficheiro de dados: {detail}",
  "wizard.test_first": "\"Seguinte\" é desbloqueado quando o teste de ligação for bem-sucedido.",
- "tray.start_failed": "Não foi possível iniciar: abra o Developer Cloud para ver os detalhes"
+ "tray.start_failed": "Não foi possível iniciar: abra o Developer Cloud para ver os detalhes",
+ "common.named": "{action}: {name}",
+ "err.changed": "Esta pasta foi alterada durante o arquivo, pelo que nada foi movido. Será feita uma nova tentativa mais tarde.",
+ "err.not_local": "Neste momento, esta pasta não se encontra no estado local normal, pelo que não pode ser arquivada."
 }

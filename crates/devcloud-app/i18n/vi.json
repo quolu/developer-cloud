@@ -150,5 +150,8 @@
  "err.db": "Cơ sở dữ liệu của ứng dụng báo có sự cố: {detail}",
  "err.json": "Không thể đọc tệp dữ liệu: {detail}",
  "wizard.test_first": "Nút Tiếp chỉ khả dụng sau khi kiểm tra kết nối thành công.",
- "tray.start_failed": "Không thể khởi động: hãy mở Developer Cloud để xem chi tiết"
+ "tray.start_failed": "Không thể khởi động: hãy mở Developer Cloud để xem chi tiết",
+ "common.named": "{action}: {name}",
+ "err.changed": "Thư mục này đã thay đổi trong lúc được lưu trữ nên chưa có gì được di chuyển. Hệ thống sẽ thử lại sau.",
+ "err.not_local": "Hiện thư mục này không ở trạng thái cục bộ bình thường nên không thể lưu trữ."
 }

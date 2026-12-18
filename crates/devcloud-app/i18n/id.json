@@ -150,5 +150,8 @@
  "err.db": "Basis data aplikasi melaporkan masalah: {detail}",
  "err.json": "Berkas data tidak dapat dibaca: {detail}",
  "wizard.test_first": "Tombol Lanjut aktif setelah uji koneksi berhasil.",
- "tray.start_failed": "Tidak dapat memulai: buka Developer Cloud untuk melihat detailnya"
+ "tray.start_failed": "Tidak dapat memulai: buka Developer Cloud untuk melihat detailnya",
+ "common.named": "{action}: {name}",
+ "err.changed": "Folder ini berubah saat sedang diarsipkan, sehingga tidak ada yang dipindahkan. Proses akan dicoba lagi nanti.",
+ "err.not_local": "Folder ini saat ini tidak berada dalam status lokal normal, sehingga tidak dapat diarsipkan."
 }

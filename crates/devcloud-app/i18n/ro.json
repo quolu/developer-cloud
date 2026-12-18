@@ -150,5 +150,8 @@
  "err.db": "Baza de date a aplicației a raportat o problemă: {detail}",
  "err.json": "Un fișier de date nu a putut fi citit: {detail}",
  "wizard.test_first": "Înainte se deblochează după ce testul conexiunii reușește.",
- "tray.start_failed": "Pornirea nu a reușit: deschideți Developer Cloud pentru detalii"
+ "tray.start_failed": "Pornirea nu a reușit: deschideți Developer Cloud pentru detalii",
+ "common.named": "{action}: {name}",
+ "err.changed": "Acest dosar a fost modificat în timpul arhivării, așa că nu a fost mutat nimic. Se va încerca din nou mai târziu.",
+ "err.not_local": "Acest dosar nu se află în prezent în starea locală normală, deci nu poate fi arhivat."
 }

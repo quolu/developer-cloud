@@ -5,7 +5,8 @@ use crate::i18n::t;
 pub enum IconState { Idle, Paused, Offline, Setup }
 
 #[derive(Clone, Debug)]
-pub struct TrayStatus { pub icon: IconState, pub title: String, pub lines: Vec<String>, pub paused: bool }
+pub struct TrayStatus { pub icon: IconState, pub title: String, pub lines: Vec<String>, pub paused: bool, /// the engine failed to start: nothing to pause
+    pub failed: bool }
 
 #[derive(Clone, Copy, Debug)]
 pub enum TrayCmd { Show, TogglePause, Quit }
@@ -70,7 +71,7 @@ mod linux {
             let mut m: Vec<ksni::MenuItem<Self>> = vec![StandardItem { label: t("tray.open"), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Show)), ..Default::default() }.into()];
             for l in &self.s.lines { m.push(StandardItem { label: l.clone(), enabled: false, ..Default::default() }.into()); }
             m.push(ksni::MenuItem::Separator);
-            m.push(StandardItem { label: t(if self.s.paused { "tray.resume" } else { "tray.pause" }), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::TogglePause)), ..Default::default() }.into());
+            if !self.s.failed { m.push(StandardItem { label: t(if self.s.paused { "tray.resume" } else { "tray.pause" }), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::TogglePause)), ..Default::default() }.into()); }
             m.push(StandardItem { label: t("tray.quit"), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Quit)), ..Default::default() }.into());
             m
         }
@@ -79,7 +80,7 @@ mod linux {
     pub struct Inner { h: Arc<Mutex<Option<Handle<Dc>>>>, last: Arc<Mutex<TrayStatus>> }
     impl Inner {
         pub fn new(cb: Arc<dyn Fn(TrayCmd) + Send + Sync>) -> Option<Inner> {
-            let first = TrayStatus { icon: IconState::Setup, title: t("app.name"), lines: vec![], paused: false };
+            let first = TrayStatus { icon: IconState::Setup, title: t("app.name"), lines: vec![], paused: false, failed: false };
             let (h, last) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(first.clone())));
             // A desktop without a StatusNotifier host (minimal WM) must not break the app: keep retrying quietly.
             let (h2, last2) = (h.clone(), last.clone());
@@ -126,6 +127,7 @@ mod desktop {
             let _ = self.icon.set_tooltip(Some(format!("{}\n{}", s.title, s.lines.join("\n"))));
             self.status.set_text(s.lines.first().cloned().unwrap_or_else(|| s.title.clone()));
             self.pause.set_text(t(if s.paused { "tray.resume" } else { "tray.pause" }));
+            self.pause.set_enabled(!s.failed);
             self.open.set_text(t("tray.open"));
             self.quit.set_text(t("tray.quit"));
         }

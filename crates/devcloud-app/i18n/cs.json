@@ -150,5 +150,8 @@
  "err.db": "Databáze aplikace nahlásila problém: {detail}",
  "err.json": "Datový soubor se nepodařilo přečíst: {detail}",
  "wizard.test_first": "Tlačítko „Další“ se odemkne, jakmile test připojení uspěje.",
- "tray.start_failed": "Spuštění se nezdařilo: podrobnosti zobrazíte otevřením Developer Cloud"
+ "tray.start_failed": "Spuštění se nezdařilo: podrobnosti zobrazíte otevřením Developer Cloud",
+ "common.named": "{action}: {name}",
+ "err.changed": "Tato složka se během archivace změnila, a proto nebylo nic přesunuto. Pokus se zopakuje později.",
+ "err.not_local": "Tato složka se právě nenachází ve svém běžném místním stavu, a proto ji nelze archivovat."
 }

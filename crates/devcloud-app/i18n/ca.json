@@ -150,5 +150,8 @@
  "err.db": "La base de dades de l'aplicació ha informat d'un problema: {detail}",
  "err.json": "No s'ha pogut llegir un fitxer de dades: {detail}",
  "wizard.test_first": "«Següent» s'activarà quan la prova de connexió tingui èxit.",
- "tray.start_failed": "No s'ha pogut iniciar: obriu Developer Cloud per veure'n els detalls"
+ "tray.start_failed": "No s'ha pogut iniciar: obriu Developer Cloud per veure'n els detalls",
+ "common.named": "{action}: {name}",
+ "err.changed": "Aquesta carpeta ha canviat mentre s'arxivava, de manera que no s'ha mogut res. Es tornarà a provar més tard.",
+ "err.not_local": "Aquesta carpeta no es troba ara en el seu estat local normal, de manera que no es pot arxivar."
 }

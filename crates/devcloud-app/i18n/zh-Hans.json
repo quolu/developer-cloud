@@ -150,5 +150,8 @@
  "err.db": "应用的数据库出现问题：{detail}",
  "err.json": "无法读取数据文件：{detail}",
  "wizard.test_first": "连接测试成功后，才能点击“下一步”。",
- "tray.start_failed": "无法启动：请打开 Developer Cloud 查看详情"
+ "tray.start_failed": "无法启动：请打开 Developer Cloud 查看详情",
+ "common.named": "{action}: {name}",
+ "err.changed": "在归档过程中，此文件夹发生了变化，因此没有移动任何内容。稍后将再次尝试。",
+ "err.not_local": "此文件夹当前不处于正常的本地状态，因此无法归档。"
 }

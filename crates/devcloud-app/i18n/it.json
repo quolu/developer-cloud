@@ -150,5 +150,8 @@
  "err.db": "Il database dell'app ha segnalato un problema: {detail}",
  "err.json": "Non è stato possibile leggere un file di dati: {detail}",
  "wizard.test_first": "«Avanti» si attiva quando il test di connessione riesce.",
- "tray.start_failed": "Impossibile avviare: apri Developer Cloud per i dettagli"
+ "tray.start_failed": "Impossibile avviare: apri Developer Cloud per i dettagli",
+ "common.named": "{action}: {name}",
+ "err.changed": "Questa cartella è cambiata durante l'archiviazione, quindi non è stato spostato nulla. Verrà effettuato un nuovo tentativo più tardi.",
+ "err.not_local": "Al momento questa cartella non si trova nel normale stato locale, quindi non può essere archiviata."
 }

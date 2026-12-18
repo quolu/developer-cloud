@@ -150,5 +150,8 @@
  "err.db": "Uygulamanın veritabanı bir sorun bildirdi: {detail}",
  "err.json": "Bir veri dosyası okunamadı: {detail}",
  "wizard.test_first": "Bağlantı testi başarılı olunca İleri düğmesi etkinleşir.",
- "tray.start_failed": "Başlatılamadı: ayrıntılar için Developer Cloud'u açın"
+ "tray.start_failed": "Başlatılamadı: ayrıntılar için Developer Cloud'u açın",
+ "common.named": "{action}: {name}",
+ "err.changed": "Bu klasör arşivlenirken değişti, bu nedenle hiçbir şey taşınmadı. Daha sonra yeniden denenecek.",
+ "err.not_local": "Bu klasör şu anda normal yerel durumda olmadığından arşivlenemez."
 }

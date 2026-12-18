@@ -150,5 +150,8 @@
  "err.db": "The app's database reported a problem: {detail}",
  "err.json": "A data file could not be read: {detail}",
  "wizard.test_first": "Next unlocks once the connection test succeeds.",
- "tray.start_failed": "Could not start: open Developer Cloud for details"
+ "tray.start_failed": "Could not start: open Developer Cloud for details",
+ "err.changed": "This folder changed while it was being archived, so nothing was moved. It will be tried again later.",
+ "err.not_local": "This folder is not in its normal local state right now, so it cannot be archived.",
+ "common.named": "{action}: {name}"
 }

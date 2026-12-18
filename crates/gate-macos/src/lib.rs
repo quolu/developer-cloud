@@ -48,13 +48,16 @@ impl MacGate {
     pub fn bind(&self, f: HydrateFn) { let _ = self.shared.hydrate.set(f); }
 }
 
+/// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
+fn is_under(mp: &str, root: &str) -> bool { Path::new(mp).starts_with(root) }
+
 fn sweep_stale_mounts(root: &Path) {
     let Ok(o) = Command::new("mount").output() else { return };
     let root = root.to_string_lossy().into_owned();
     for l in String::from_utf8_lossy(&o.stdout).lines() {
         if !l.contains("(webdav") { continue; }
         if let Some(mp) = l.split(" on ").nth(1).and_then(|r| r.split(" (").next()) {
-            if mp.starts_with(&root) { trace(format!("stale stub mount {mp}: {:?}", Command::new("umount").arg("-f").arg(mp).status())); }
+            if is_under(mp, &root) { trace(format!("stale stub mount {mp}: {:?}", Command::new("umount").arg("-f").arg(mp).status())); }
         }
     }
 }
@@ -250,4 +253,14 @@ fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Met
     }
     o += "</D:multistatus>";
     send(w, 207, "Multi-Status", "text/xml; charset=utf-8", &close_hdr(close), o.as_bytes(), false)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stale_sweep_compares_path_components() {
+        assert!(super::is_under("/Users/x/Dev/app", "/Users/x/Dev"));
+        assert!(super::is_under("/Users/x/Dev", "/Users/x/Dev"));
+        assert!(!super::is_under("/Users/x/Developer/app", "/Users/x/Dev"));
+    }
 }

@@ -150,5 +150,8 @@
  "err.db": "Databáza aplikácie ohlásila problém: {detail}",
  "err.json": "Dátový súbor sa nepodarilo prečítať: {detail}",
  "wizard.test_first": "Tlačidlo Ďalej sa odomkne po úspešnom teste pripojenia.",
- "tray.start_failed": "Spustenie sa nepodarilo: podrobnosti zobrazíte otvorením Developer Cloud"
+ "tray.start_failed": "Spustenie sa nepodarilo: podrobnosti zobrazíte otvorením Developer Cloud",
+ "common.named": "{action}: {name}",
+ "err.changed": "Tento priečinok sa počas archivácie zmenil, preto sa nič nepresunulo. Skúsi sa to znova neskôr.",
+ "err.not_local": "Tento priečinok momentálne nie je v bežnom lokálnom stave, a preto ho nemožno archivovať."
 }

@@ -150,5 +150,8 @@
  "err.db": "Zbirka podatkov aplikacije je sporočila težavo: {detail}",
  "err.json": "Podatkovne datoteke ni bilo mogoče prebrati: {detail}",
  "wizard.test_first": "Naprej se odklene, ko preizkus povezave uspe.",
- "tray.start_failed": "Zagon ni uspel: odprite Developer Cloud za podrobnosti"
+ "tray.start_failed": "Zagon ni uspel: odprite Developer Cloud za podrobnosti",
+ "common.named": "{action}: {name}",
+ "err.changed": "Ta mapa se je med arhiviranjem spremenila, zato ni bilo nič premaknjeno. Poskus bo ponovljen pozneje.",
+ "err.not_local": "Ta mapa trenutno ni v običajnem lokalnem stanju, zato je ni mogoče arhivirati."
 }

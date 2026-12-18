@@ -150,5 +150,8 @@
  "err.db": "アプリのデータベースで問題が起きました: {detail}",
  "err.json": "データファイルを読み込めませんでした: {detail}",
  "wizard.test_first": "接続テストに成功すると「次へ」が押せます。",
- "tray.start_failed": "起動できませんでした: 詳細は Developer Cloud を開いて確認してください"
+ "tray.start_failed": "起動できませんでした: 詳細は Developer Cloud を開いて確認してください",
+ "err.changed": "このフォルダはアーカイブ中に変更されたため、何も移動していません。後でもう一度試します。",
+ "err.not_local": "このフォルダは今、通常のローカル状態ではないため、アーカイブできません。",
+ "common.named": "{action}: {name}"
 }

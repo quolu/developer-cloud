@@ -150,5 +150,8 @@
  "err.db": "Sovelluksen tietokanta ilmoitti ongelmasta: {detail}",
  "err.json": "Tiedostoa ei voitu lukea: {detail}",
  "wizard.test_first": "Seuraava avautuu, kun yhteystesti onnistuu.",
- "tray.start_failed": "Käynnistys ei onnistunut: avaa Developer Cloud nähdäksesi lisätiedot"
+ "tray.start_failed": "Käynnistys ei onnistunut: avaa Developer Cloud nähdäksesi lisätiedot",
+ "common.named": "{action}: {name}",
+ "err.changed": "Tätä kansiota muutettiin arkistoinnin aikana, joten mitään ei siirretty. Yritys tehdään uudelleen myöhemmin.",
+ "err.not_local": "Tämä kansio ei ole tällä hetkellä normaalissa paikallisessa tilassa, joten sitä ei voi arkistoida."
 }

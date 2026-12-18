@@ -124,8 +124,8 @@ impl Core {
         let probe = remote_root.join(format!(".devcloud-probe-{nonce}"));
         let body = format!("devcloud probe {nonce}").into_bytes();
         let res = (|| -> Result<()> {
-            fs::write(&probe, &body).map_err(|e| Error::RemoteUnreachable(format!("cannot write to the archive folder: {e}")))?;
-            let back = fs::read(&probe).map_err(|e| Error::RemoteUnreachable(format!("cannot read back from the archive folder: {e}")))?;
+            fs::write(&probe, &body).map_err(|e| Error::RemoteUnreachable(e.to_string()))?;
+            let back = fs::read(&probe).map_err(|e| Error::RemoteUnreachable(e.to_string()))?;
             if Sha256::digest(&back) != Sha256::digest(&body) { return Err(Error::Checksum("probe read-back".into())); }
             Ok(())
         })();
@@ -223,7 +223,7 @@ impl Core {
 
     fn mirror_locked(&self, project: &str) -> Result<(Meta, bool)> {
         let row = self.row(project)?;
-        if row.state != State::Local { return Err(Error::State(format!("{project} is {:?}, not local", row.state))); }
+        if row.state != State::Local { return Err(Error::Invalid(crate::Problem::NotLocal)); }
         self.remote_up()?;
         let dir = self.cfg.project_dir(project);
         let (fp, _, _) = archive::fingerprint(&dir)?;
@@ -234,7 +234,7 @@ impl Core {
         self.set_state(project, State::Mirroring)?;
         let res = archive::write_archive(&dir, &self.hot().remote_root, project, self.hot().zstd_level, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
         self.set_state(project, State::Local)?;
-        let m = res?.ok_or_else(|| Error::State(format!("{project} changed during mirror; retry next cycle")))?;
+        let m = res?.ok_or_else(|| Error::Invalid(crate::Problem::Changed))?;
         self.db().set_mirror(project, &fp, &m.sha256)?;
         Ok((m, true))
     }
@@ -256,7 +256,7 @@ impl Core {
         self.mirror_locked(project)?;
         // Re-check after the (possibly long) mirror: handles and content must be unchanged.
         self.guard.read().unwrap().check(project, &dir).map_err(unsafe_)?;
-        if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::State(format!("{project} changed after mirror"))); }
+        if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::Invalid(crate::Problem::Changed)); }
         self.set_state(project, State::Evicting)?;
         // Move the body aside (one rename event at the project path), mount the stub, only then delete: deleting in place makes
         // file watchers stat the vanished children of the fresh stub, which would restore it at once (seen on macOS).

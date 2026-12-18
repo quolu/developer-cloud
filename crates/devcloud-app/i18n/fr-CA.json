@@ -150,5 +150,8 @@
  "err.db": "La base de données de l'application a signalé un problème : {detail}",
  "err.json": "Un fichier de données n'a pas pu être lu : {detail}",
  "wizard.test_first": "« Suivant » se débloque une fois le test de connexion réussi.",
- "tray.start_failed": "Impossible de démarrer : ouvrez Developer Cloud pour plus de détails"
+ "tray.start_failed": "Impossible de démarrer : ouvrez Developer Cloud pour plus de détails",
+ "common.named": "{action}: {name}",
+ "err.changed": "Ce dossier a été modifié pendant son archivage; rien n'a donc été déplacé. Une nouvelle tentative aura lieu plus tard.",
+ "err.not_local": "Ce dossier n'est pas actuellement dans son état local normal; il ne peut donc pas être archivé."
 }

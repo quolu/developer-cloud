@@ -150,5 +150,8 @@
  "err.db": "De database van de app meldde een probleem: {detail}",
  "err.json": "Een gegevensbestand kon niet worden gelezen: {detail}",
  "wizard.test_first": "Volgende wordt beschikbaar zodra de verbindingstest slaagt.",
- "tray.start_failed": "Starten is mislukt: open Developer Cloud voor details"
+ "tray.start_failed": "Starten is mislukt: open Developer Cloud voor details",
+ "common.named": "{action}: {name}",
+ "err.changed": "Deze map is gewijzigd terwijl ze werd gearchiveerd, daarom is er niets verplaatst. Het wordt later opnieuw geprobeerd.",
+ "err.not_local": "Deze map heeft op dit moment niet de normale lokale status, dus ze kan niet worden gearchiveerd."
 }

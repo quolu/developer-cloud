@@ -150,5 +150,8 @@
  "err.db": "앱의 데이터베이스에서 문제가 발생했습니다: {detail}",
  "err.json": "데이터 파일을 읽을 수 없습니다: {detail}",
  "wizard.test_first": "연결 테스트에 성공하면 '다음'을 누를 수 있습니다.",
- "tray.start_failed": "시작할 수 없습니다: 자세한 내용은 Developer Cloud를 열어 확인해 주세요"
+ "tray.start_failed": "시작할 수 없습니다: 자세한 내용은 Developer Cloud를 열어 확인해 주세요",
+ "common.named": "{action}: {name}",
+ "err.changed": "보관하는 동안 이 폴더가 변경되어 아무것도 이동하지 않았습니다. 나중에 다시 시도합니다.",
+ "err.not_local": "이 폴더는 현재 정상적인 로컬 상태가 아니므로 보관할 수 없습니다."
 }

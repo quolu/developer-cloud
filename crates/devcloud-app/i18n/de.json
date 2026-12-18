@@ -150,5 +150,8 @@
  "err.db": "Die Datenbank der App meldet ein Problem: {detail}",
  "err.json": "Eine Datendatei konnte nicht gelesen werden: {detail}",
  "wizard.test_first": "„Weiter“ wird freigeschaltet, sobald der Verbindungstest erfolgreich ist.",
- "tray.start_failed": "Start fehlgeschlagen: Öffnen Sie Developer Cloud für Details"
+ "tray.start_failed": "Start fehlgeschlagen: Öffnen Sie Developer Cloud für Details",
+ "err.changed": "Dieser Ordner wurde während der Archivierung geändert, daher wurde nichts verschoben. Es wird später erneut versucht.",
+ "err.not_local": "Dieser Ordner befindet sich gerade nicht im normalen lokalen Zustand und kann nicht archiviert werden.",
+ "common.named": "{action}: {name}"
 }

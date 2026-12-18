@@ -150,5 +150,8 @@
  "err.db": "Pangkalan data aplikasi melaporkan masalah: {detail}",
  "err.json": "Fail data tidak dapat dibaca: {detail}",
  "wizard.test_first": "Butang Seterusnya diaktifkan selepas ujian sambungan berjaya.",
- "tray.start_failed": "Tidak dapat dimulakan: buka Developer Cloud untuk butiran"
+ "tray.start_failed": "Tidak dapat dimulakan: buka Developer Cloud untuk butiran",
+ "common.named": "{action}: {name}",
+ "err.changed": "Folder ini berubah semasa diarkibkan, jadi tiada apa-apa yang dipindahkan. Ia akan dicuba semula kemudian.",
+ "err.not_local": "Folder ini kini tidak berada dalam keadaan tempatan yang biasa, jadi ia tidak boleh diarkibkan."
 }
