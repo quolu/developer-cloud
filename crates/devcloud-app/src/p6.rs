@@ -13,7 +13,8 @@ pub fn open_in_file_manager(p: &Path) {
     #[cfg(target_os = "macos")] let mut c = Command::new("open");
     #[cfg(windows)] let mut c = Command::new("explorer");
     #[cfg(not(any(target_os = "macos", windows)))] let mut c = Command::new("xdg-open");
-    let _ = c.arg(p).spawn();
+    // reap the child so it does not stay a zombie (RC9 K14)
+    if let Ok(mut ch) = c.arg(p).spawn() { std::thread::spawn(move || { let _ = ch.wait(); }); }
 }
 
 fn exe() -> Result<PathBuf, String> { std::env::current_exe().map_err(|e| e.to_string()) }

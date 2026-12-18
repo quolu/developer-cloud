@@ -135,8 +135,12 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
         follow_focus(ui, &mut seen);
         ui.data_mut(|d| d.insert_temp(state, seen));
         // ui.close(): a pick by keyboard (Enter / Space) does not close the list by itself, only a pointer click does
-        if ui.selectable_label(pref.is_empty(), t("settings.language_system")).clicked() { pick = Some(String::new()); ui.close(); }
-        for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); ui.close(); } }
+        // a list that just opened puts the focus on the chosen language, not on its container: Orca drops a container that appears with the focus on it (RC9 K12)
+        let opened = !ui.data(|d| d.get_temp::<bool>(state.with("open"))).unwrap_or(false);
+        let r = ui.selectable_label(pref.is_empty(), t("settings.language_system"));
+        if opened && pref.is_empty() { r.request_focus(); }
+        if r.clicked() { pick = Some(String::new()); ui.close(); }
+        for (id, name) in i18n::locales() { let r = ui.selectable_label(pref == id, name); if opened && pref == id { r.request_focus(); } if r.clicked() { pick = Some(id.to_string()); ui.close(); } }
     }));
     let combo = r.response.labelled_by(label);
     // the open list is a focusable container: it is the first Tab stop and needs the picker's name (R7-4)
@@ -171,7 +175,7 @@ pub fn localize(code: &str, detail: &str) -> String {
         "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
         "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
         "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
-        "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"),
+        "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"), "secret_store" => t("err.secret_store"),
         _ => tf("err.generic", &d),
     }
 }
@@ -214,6 +218,7 @@ fn parse_smb(url: &str) -> (String, String, String) {
 
 pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     theme::apply(ui.ctx());
+    ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |b| b.set_label(t("app.name"))); // the window node is what holds the focus when nothing else does: never unnamed (RC9 K10)
     for n in be.take_notices() { absorb(st, be, n); }
     let configured = be.configured();
     // Start hands the keyboard to the first control of the main screen (R8-L4)
@@ -224,7 +229,7 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         if let Some((good, m)) = st.banner.clone() {
             let m = m.text();
             // text wraps inside the card, Dismiss sits under it: a long message never widens the page
-            theme::card(ui, |ui| { live_gate(ui.ctx(), "banner"); announce(ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m)); if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
+            theme::card(ui, |ui| { let r = ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m); if live_gate(ui.ctx(), "banner") { announce(r); } if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
         }
         if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
@@ -258,7 +263,9 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, key: &str, label: &str, value
         let bw = ui.painter().layout_no_wrap(browse.clone(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 4.0;
         let w = (ui.available_width() - bw).max(120.0);
         let id = text_id(ui.ctx(), key);
+        accept_set_value(ui, id, value);
         let edit = ui.add(egui::TextEdit::singleline(value).id(id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+        offer_set_value(ui, id);
         if fixed(ui, (key, "browse"), |ui| ui.button(browse)).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
         edit
     }).inner
@@ -268,7 +275,22 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, key: &str, label: &str, value
 fn field(ui: &mut egui::Ui, key: &str, label: String, value: &mut String, password: bool) {
     let l = ui.label(theme::secondary(label));
     let id = text_id(ui.ctx(), key);
+    accept_set_value(ui, id, value);
     ui.add(egui::TextEdit::singleline(value).id(id).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+    offer_set_value(ui, id);
+}
+
+/// Voice Control and dictation set a text field through the AccessKit SetValue / ReplaceSelectedText actions, which egui's TextEdit ignores (RC9 K11).
+fn accept_set_value(ui: &egui::Ui, id: egui::Id, value: &mut String) {
+    use egui::accesskit::{Action, ActionData};
+    let text = |a: Action| ui.input(|i| i.accesskit_action_requests(id, a).filter_map(|r| if let Some(ActionData::Value(v)) = &r.data { Some(v.to_string()) } else { None }).collect::<Vec<_>>());
+    if let Some(v) = text(Action::SetValue).pop() { *value = v; }
+    for v in text(Action::ReplaceSelectedText) { ui.memory_mut(|m| m.request_focus(id)); ui.input_mut(|i| i.events.push(egui::Event::Text(v))); }
+}
+
+/// Advertises the actions `accept_set_value` handles, so the platform reader offers them.
+fn offer_set_value(ui: &egui::Ui, id: egui::Id) {
+    ui.ctx().accesskit_node_builder(id, |b| { b.add_action(egui::accesskit::Action::SetValue); b.add_action(egui::accesskit::Action::ReplaceSelectedText); });
 }
 
 /// Everything that names the archive destination; a probe result is stale once any of it changes.
@@ -412,14 +434,15 @@ fn named(r: egui::Response, name: String) -> egui::Response { r.ctx.accesskit_no
 /// A tab button: the Tab role carries "selected" on every platform (a Button role does not on macOS / Windows).
 /// Orca speaks "selected" after Space on a tab or radio but stays silent after Enter: an Enter that changed the choice says it through a hidden live note.
 fn note_pick(st: &mut UiState, r: &egui::Response, changed: bool) {
-    if changed && r.has_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter)) { let t = r.ctx.input(|i| i.time); st.pick_note_until = t + 1.5; r.ctx.request_repaint_after(std::time::Duration::from_millis(1600)); }
+    // Linux only: Orca is silent on Enter, while Narrator and VoiceOver already announce the selection event
+    if cfg!(target_os = "linux") && changed && r.has_focus() && r.ctx.input(|i| i.key_pressed(egui::Key::Enter)) { let t = r.ctx.input(|i| i.time); st.pick_note_until = t + 1.5; r.ctx.request_repaint_after(std::time::Duration::from_millis(1600)); }
 }
 
 /// The hidden live region of `note_pick`: one persistent node, empty except for a moment after an Enter pick.
 fn pick_note(ui: &mut egui::Ui, st: &UiState) {
-    let on = ui.input(|i| i.time) < st.pick_note_until;
+    let on = ui.input(|i| i.time) < st.pick_note_until && live_gate(ui.ctx(), "pick-note");
     let text = if on { t("common.selected").to_string() } else { String::new() };
-    egui::Area::new(egui::Id::new("dc-pick-note")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).interactable(false).show(ui.ctx(), |ui| { announce(ui.label(egui::RichText::new(text).size(1.0).color(egui::Color32::TRANSPARENT))); });
+    egui::Area::new(egui::Id::new("dc-pick-note")).order(egui::Order::Foreground).fixed_pos(egui::Pos2::ZERO).interactable(false).show(ui.ctx(), |ui| { let r = ui.label(egui::RichText::new(text).size(1.0).color(egui::Color32::TRANSPARENT)); if on { announce(r); } }); // never live while empty: an empty announcement is noise
 }
 
 fn tab_role(r: egui::Response, on: bool) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| { b.set_role(egui::accesskit::Role::Tab); b.set_selected(on); }); r }
@@ -596,7 +619,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
     ui.horizontal_wrapped(|ui| {
         let w = 200.0_f32.min((ui.available_width() - 80.0).max(100.0));
-        let l = ui.label(theme::secondary(t("dashboard.search"))); let filter_id = text_id(ui.ctx(), "dash-filter"); ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+        let l = ui.label(theme::secondary(t("dashboard.search"))); let filter_id = text_id(ui.ctx(), "dash-filter"); accept_set_value(ui, filter_id, &mut st.filter); ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id); offer_set_value(ui, filter_id);
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
         for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = fixed(ui, ("sort", key), |ui| ui.selectable_value(&mut st.sort, v, t(key))); note_pick(st, &r, r.changed()); choice_role(r, st.sort == v); }
@@ -704,7 +727,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
                 ui.horizontal(|ui| {
                     if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(_) => st.banner = Some((false, Msg::Key("err.secret_store"))) } }
-                    if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Raw(e))); } }
+                    if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { if let Err(_) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Key("err.secret_store"))); } }
                 });
             }
             ui.horizontal_wrapped(|ui| {
@@ -721,7 +744,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.system")));
-            if fixed(ui, "set-autostart", |ui| ui.checkbox(&mut d.autostart, t("common.autostart"))).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, Msg::Raw(e))); d.autostart = be.autostart_enabled(); } }
+            if fixed(ui, "set-autostart", |ui| ui.checkbox(&mut d.autostart, t("common.autostart"))).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, Msg::Fmt("wizard.autostart_error", e))); d.autostart = be.autostart_enabled(); } }
             if language_row(ui, be) { d.cfg.language = i18n::preference(); }
         });
         theme::card(ui, |ui| {
@@ -1175,6 +1198,88 @@ mod tests {
         assert!(st.tab == Tab::Settings);
         let said = labels(&s.frame(&mut st, &main, vec![]));
         assert!(said.iter().any(|l| *l == t("common.selected")), "{said:?}");
+    }
+
+    /// RC9 K1: the secret-store failure is a code, so it follows a language switch.
+    #[test]
+    fn secret_store_code_is_localized() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let en = localize("secret_store", "ignored");
+        i18n::set_language("de");
+        let de = localize("secret_store", "ignored");
+        i18n::set_language("en");
+        assert_eq!(en, t("err.secret_store"));
+        assert!(de != en && !de.contains("ignored"));
+    }
+
+    /// RC9 K3: a banner and a test result that arrive together are spoken one after the other.
+    #[test]
+    fn banner_and_test_result_do_not_start_together() {
+        use egui::accesskit::Live;
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        st.tab = Tab::Settings;
+        s.frame(&mut st, &be, vec![]);
+        let speaking = |n: &[(egui::accesskit::NodeId, egui::accesskit::Node)]| n.iter().filter(|(_, x)| x.live() == Some(Live::Polite) && x.label().or(x.value()).is_some_and(|l| !l.is_empty())).count();
+        st.banner = Some((true, Msg::Key("settings.saved"))); st.probe_result = Some(Ok(())); st.probe_fresh = true;
+        assert_eq!(speaking(&s.frame(&mut st, &be, vec![])), 1, "one starts now");
+        let later: usize = (0..8).map(|_| speaking(&s.frame(&mut st, &be, vec![]))).sum();
+        assert!(later >= 2, "the other follows after 0.2 s (banner stays live, the result is live for its frame)");
+    }
+
+    /// RC9 K13: a visibly disabled button is disabled for assistive technology too.
+    #[test]
+    fn disabled_buttons_report_disabled() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = Fake { configured: false, ..dash() };
+        let (s, mut st) = (Session::new(), UiState::new());
+        st.wiz.step = 2;
+        s.frame(&mut st, &be, vec![]);
+        let n = s.frame(&mut st, &be, vec![]);
+        let next = n.iter().find(|(_, x)| x.label() == Some(t("common.next").as_ref())).expect("Next");
+        assert!(next.1.is_disabled(), "Next is not ready, so it must report disabled");
+        let back = n.iter().find(|(_, x)| x.label() == Some(t("common.back").as_ref())).expect("Back");
+        assert!(!back.1.is_disabled());
+    }
+
+    /// RC9 K11: Voice Control / dictation set a text field through SetValue and ReplaceSelectedText.
+    #[test]
+    fn text_fields_accept_set_value_and_replace_selected_text() {
+        use egui::accesskit::{Action, ActionData, ActionRequest, TreeId};
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        s.frame(&mut st, &be, vec![]);
+        let n = s.frame(&mut st, &be, vec![]);
+        let edit = n.iter().find(|(_, x)| x.role() == egui::accesskit::Role::TextInput && x.supports_action(Action::SetValue)).map(|x| x.0).expect("a text field offers SetValue");
+        let req = |a: Action, v: &str| egui::Event::AccessKitActionRequest(ActionRequest { action: a, target_tree: TreeId::ROOT, target_node: edit, data: Some(ActionData::Value(v.into())) });
+        s.frame(&mut st, &be, vec![req(Action::SetValue, "abc")]);
+        assert_eq!(st.filter, "abc");
+        s.frame(&mut st, &be, vec![req(Action::ReplaceSelectedText, "def")]);
+        s.frame(&mut st, &be, vec![]);
+        assert!(st.filter.contains("def"), "{}", st.filter);
+    }
+
+    /// RC9 K9: the hidden "selected" note is never a live region while it is empty.
+    #[test]
+    fn pick_note_is_never_an_empty_live_region() {
+        use egui::accesskit::Live;
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        for _ in 0..3 { let n = s.frame(&mut st, &be, vec![]); assert!(!n.iter().any(|(_, x)| x.live() == Some(Live::Polite) && x.label().or(x.value()).unwrap_or("").is_empty()), "empty live region"); }
+        st.pick_note_until = 10.0 + 0.25;
+        let on = s.frame(&mut st, &be, vec![]);
+        assert!(on.iter().any(|(_, x)| x.live() == Some(Live::Polite) && x.label().or(x.value()) == Some(t("common.selected").as_ref())));
+        for _ in 0..8 { s.frame(&mut st, &be, vec![]); }
+        let off = s.frame(&mut st, &be, vec![]);
+        assert!(!off.iter().any(|(_, x)| x.live() == Some(Live::Polite) && x.label().or(x.value()).unwrap_or("").is_empty()), "the cleared note must not be live");
     }
 
 }

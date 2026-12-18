@@ -174,7 +174,7 @@ impl Backend for AppBackend {
             if let (Some(pw), Some(m)) = (&smb_password, &cfg.mount) {
                 let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.to_string(), rest.split('/').next().unwrap_or("").to_string()));
                 let Some((user, host)) = r else { return done(false, t("app.share_incomplete")) };
-                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return done(false, e); }
+                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e }); }
             }
             if let Err(e) = cfg.save_atomic(&path) { return fail(e); }
             sh.configured.store(true, Ordering::Relaxed);
@@ -256,6 +256,8 @@ mod tests {
     /// F4: "configured" follows config.toml, not the engine, so a slow or failed start never opens the setup wizard.
     #[test]
     fn configured_is_true_while_engine_is_none_and_after_a_failed_start() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
         let t = tempfile::tempdir().unwrap();
         let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
         for d in [&root, &remote] { std::fs::create_dir_all(d).unwrap(); }
