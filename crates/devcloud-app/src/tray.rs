@@ -28,6 +28,12 @@ pub fn icon_rgba_n(s: IconState, n: usize) -> Vec<u8> {
 }
 
 #[allow(dead_code)] // the macOS / Windows tray draws it; Linux shows title and description separately
+/// At most `max` characters; a longer text ends in "…" instead of being cut mid-sentence.
+pub fn ellipsize(s: &str, max: usize) -> String {
+    if s.chars().count() <= max { return s.to_string(); }
+    s.chars().take(max - 1).chain(std::iter::once('…')).collect()
+}
+
 /// Hover text: the title, then the status lines. Windows shows at most 127 UTF-16 units (it cuts silently), so a longer text is
 /// shortened at a character boundary with "…" instead, keeping the title and the first lines whole.
 pub fn tooltip_text(s: &TrayStatus, limit: usize) -> String {
@@ -155,6 +161,14 @@ mod desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_reason_ends_in_an_ellipsis() {
+        assert_eq!(ellipsize("abc", 5), "abc");
+        let l = ellipsize(&"あ".repeat(130), 120);
+        assert_eq!(l.chars().count(), 120);
+        assert!(l.ends_with('…'));
+    }
 
     #[test]
     fn tooltip_fits_the_windows_limit_without_cutting_the_title() {

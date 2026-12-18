@@ -89,7 +89,7 @@ fn status(sh: &Shared) -> TrayStatus {
     match &*sh.snap.lock().unwrap() {
         None if sh.configured.load(Ordering::Relaxed) && sh.startup_error.lock().unwrap().is_some() => {
             // the menu names the reason too, not only "could not start"
-            let why = sh.startup_error.lock().unwrap().clone().map(|(c, d)| crate::ui::localize(&c, &d).chars().take(120).collect::<String>()).into_iter().collect();
+            let why = sh.startup_error.lock().unwrap().clone().map(|(c, d)| crate::tray::ellipsize(&crate::ui::localize(&c, &d), 120)).into_iter().collect();
             TrayStatus { icon: IconState::Offline, title: t("tray.start_failed"), lines: why, paused: false, failed: true }
         }
         None if sh.configured.load(Ordering::Relaxed) => TrayStatus { icon: IconState::Setup, title: t("tray.starting"), lines: vec![], paused: false, failed: false },

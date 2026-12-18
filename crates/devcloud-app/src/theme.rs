@@ -46,6 +46,8 @@ pub fn apply(ctx: &egui::Context) {
         s.bg_fill = fill; s.weak_bg_fill = fill; s.bg_stroke = Stroke::new(1.0_f32, stroke); s.fg_stroke = Stroke::new(1.5_f32, TEXT); s.corner_radius = r;
     }
     w.noninteractive.corner_radius = r;
+    // egui draws keyboard focus (radio circles, checkboxes, links, buttons) with the active style: a 2 px light ring is visible on cards
+    w.active.bg_stroke = Stroke::new(2.0_f32, SKY);
     ctx.set_visuals(v);
     ctx.global_style_mut(|st| {
         use egui::{FontFamily::Proportional as P, FontFamily::Monospace as M, FontId, TextStyle::*};
