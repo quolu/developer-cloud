@@ -20,7 +20,7 @@
  "common.rules": "Peraturan",
  "common.test_connection": "Uji sambungan",
  "common.connected": "✔ Disambungkan",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Mulakan Developer Cloud apabila saya log masuk",
  "common.projects_folder": "Folder projek",
  "common.archive_folder": "Folder arkib",

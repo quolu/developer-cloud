@@ -20,7 +20,7 @@
  "common.rules": "Säännöt",
  "common.test_connection": "Testaa yhteys",
  "common.connected": "✔ Yhdistetty",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Käynnistä Developer Cloud kirjautuessani",
  "common.projects_folder": "Projektikansio",
  "common.archive_folder": "Arkistokansio",

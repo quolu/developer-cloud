@@ -20,7 +20,7 @@
  "common.rules": "Règles",
  "common.test_connection": "Tester la connexion",
  "common.connected": "✔ Connecté",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Lancer Developer Cloud à l’ouverture de session",
  "common.projects_folder": "Dossier des projets",
  "common.archive_folder": "Dossier d’archive",

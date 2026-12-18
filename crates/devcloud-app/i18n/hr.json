@@ -20,7 +20,7 @@
  "common.rules": "Pravila",
  "common.test_connection": "Testiraj vezu",
  "common.connected": "✔ Povezano",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Pokreni Developer Cloud pri prijavi",
  "common.projects_folder": "Mapa projekata",
  "common.archive_folder": "Mapa arhive",

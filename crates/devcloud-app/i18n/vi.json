@@ -20,7 +20,7 @@
  "common.rules": "Quy tắc",
  "common.test_connection": "Kiểm tra kết nối",
  "common.connected": "✔ Đã kết nối",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Khởi động Developer Cloud khi tôi đăng nhập",
  "common.projects_folder": "Thư mục dự án",
  "common.archive_folder": "Thư mục lưu trữ",

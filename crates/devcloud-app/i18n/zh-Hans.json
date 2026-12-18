@@ -20,7 +20,7 @@
  "common.rules": "规则",
  "common.test_connection": "测试连接",
  "common.connected": "✔ 已连接",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "登录时启动 Developer Cloud",
  "common.projects_folder": "项目文件夹",
  "common.archive_folder": "归档文件夹",

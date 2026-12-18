@@ -20,7 +20,7 @@
  "common.rules": "Szabályok",
  "common.test_connection": "Kapcsolat tesztelése",
  "common.connected": "✔ Csatlakozva",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Developer Cloud indítása bejelentkezéskor",
  "common.projects_folder": "Projektmappa",
  "common.archive_folder": "Archívummappa",

@@ -20,7 +20,7 @@
  "common.rules": "กฎ",
  "common.test_connection": "ทดสอบการเชื่อมต่อ",
  "common.connected": "✔ เชื่อมต่อแล้ว",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "เริ่ม Developer Cloud เมื่อฉันลงชื่อเข้าใช้",
  "common.projects_folder": "โฟลเดอร์โปรเจกต์",
  "common.archive_folder": "โฟลเดอร์จัดเก็บถาวร",

@@ -20,7 +20,7 @@
  "common.rules": "Regler",
  "common.test_connection": "Testa anslutning",
  "common.connected": "✔ Ansluten",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Starta Developer Cloud när jag loggar in",
  "common.projects_folder": "Projektmapp",
  "common.archive_folder": "Arkivmapp",

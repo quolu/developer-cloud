@@ -20,7 +20,7 @@
  "common.rules": "నియమాలు",
  "common.test_connection": "కనెక్షన్‌ను పరీక్షించు",
  "common.connected": "✔ కనెక్ట్ అయింది",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "నేను సైన్ ఇన్ చేసినప్పుడు Developer Cloud ప్రారంభించు",
  "common.projects_folder": "ప్రాజెక్ట్ ఫోల్డర్",
  "common.archive_folder": "ఆర్కైవ్ ఫోల్డర్",

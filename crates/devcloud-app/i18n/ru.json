@@ -20,7 +20,7 @@
  "common.rules": "Правила",
  "common.test_connection": "Проверить подключение",
  "common.connected": "✔ Подключено",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Запускать Developer Cloud при входе в систему",
  "common.projects_folder": "Папка проектов",
  "common.archive_folder": "Папка архива",

@@ -20,7 +20,7 @@
  "common.rules": "Reguli",
  "common.test_connection": "Testează conexiunea",
  "common.connected": "✔ Conectat",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Pornește Developer Cloud la autentificare",
  "common.projects_folder": "Dosarul proiectelor",
  "common.archive_folder": "Dosarul arhivei",

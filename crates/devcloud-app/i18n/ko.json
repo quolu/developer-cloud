@@ -20,7 +20,7 @@
  "common.rules": "규칙",
  "common.test_connection": "연결 테스트",
  "common.connected": "✔ 연결됨",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "로그인할 때 Developer Cloud 시작",
  "common.projects_folder": "프로젝트 폴더",
  "common.archive_folder": "보관 폴더",

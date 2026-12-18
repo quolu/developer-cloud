@@ -20,7 +20,7 @@
  "common.rules": "Pravidlá",
  "common.test_connection": "Otestovať pripojenie",
  "common.connected": "✔ Pripojené",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Spustiť Developer Cloud po prihlásení",
  "common.projects_folder": "Priečinok projektov",
  "common.archive_folder": "Priečinok archívu",

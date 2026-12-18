@@ -20,7 +20,7 @@
  "common.rules": "നിയമങ്ങൾ",
  "common.test_connection": "കണക്ഷൻ പരിശോധിക്കുക",
  "common.connected": "✔ കണക്റ്റ് ചെയ്തു",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "സൈൻ ഇൻ ചെയ്യുമ്പോൾ Developer Cloud ആരംഭിക്കുക",
  "common.projects_folder": "പ്രോജക്ട് ഫോൾഡർ",
  "common.archive_folder": "ആർക്കൈവ് ഫോൾഡർ",

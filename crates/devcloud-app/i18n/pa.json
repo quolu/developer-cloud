@@ -20,7 +20,7 @@
  "common.rules": "ਨਿਯਮ",
  "common.test_connection": "ਕਨੈਕਸ਼ਨ ਜਾਂਚੋ",
  "common.connected": "✔ ਕਨੈਕਟ ਹੋ ਗਿਆ",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "ਸਾਈਨ ਇਨ ਕਰਨ ਵੇਲੇ Developer Cloud ਸ਼ੁਰੂ ਕਰੋ",
  "common.projects_folder": "ਪ੍ਰੋਜੈਕਟ ਫੋਲਡਰ",
  "common.archive_folder": "ਆਰਕਾਈਵ ਫੋਲਡਰ",

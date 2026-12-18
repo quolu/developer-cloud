@@ -20,7 +20,7 @@
  "common.rules": "விதிகள்",
  "common.test_connection": "இணைப்பைச் சோதி",
  "common.connected": "✔ இணைக்கப்பட்டது",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "நான் உள்நுழையும்போது Developer Cloud-ஐத் தொடங்கு",
  "common.projects_folder": "திட்டக் கோப்புறை",
  "common.archive_folder": "காப்பகக் கோப்புறை",

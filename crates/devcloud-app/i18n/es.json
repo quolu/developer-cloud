@@ -20,7 +20,7 @@
  "common.rules": "Reglas",
  "common.test_connection": "Probar conexión",
  "common.connected": "✔ Conectado",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Iniciar Developer Cloud al iniciar sesión",
  "common.projects_folder": "Carpeta de proyectos",
  "common.archive_folder": "Carpeta de archivo",

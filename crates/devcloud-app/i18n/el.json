@@ -20,7 +20,7 @@
  "common.rules": "Κανόνες",
  "common.test_connection": "Δοκιμή σύνδεσης",
  "common.connected": "✔ Συνδέθηκε",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Εκκίνηση του Developer Cloud κατά τη σύνδεση",
  "common.projects_folder": "Φάκελος έργων",
  "common.archive_folder": "Φάκελος αρχείου",

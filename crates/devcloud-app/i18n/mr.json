@@ -20,7 +20,7 @@
  "common.rules": "नियम",
  "common.test_connection": "कनेक्शन तपासा",
  "common.connected": "✔ कनेक्ट झाले",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "साइन इन केल्यावर Developer Cloud सुरू करा",
  "common.projects_folder": "प्रोजेक्ट फोल्डर",
  "common.archive_folder": "आर्काइव्ह फोल्डर",

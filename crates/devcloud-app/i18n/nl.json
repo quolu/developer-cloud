@@ -20,7 +20,7 @@
  "common.rules": "Regels",
  "common.test_connection": "Verbinding testen",
  "common.connected": "✔ Verbonden",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Developer Cloud starten bij aanmelden",
  "common.projects_folder": "Projectenmap",
  "common.archive_folder": "Archiefmap",

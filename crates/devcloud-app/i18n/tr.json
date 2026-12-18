@@ -20,7 +20,7 @@
  "common.rules": "Kurallar",
  "common.test_connection": "Bağlantıyı sına",
  "common.connected": "✔ Bağlandı",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "Oturum açtığımda Developer Cloud'u başlat",
  "common.projects_folder": "Projeler klasörü",
  "common.archive_folder": "Arşiv klasörü",

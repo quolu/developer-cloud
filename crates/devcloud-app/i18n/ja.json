@@ -20,7 +20,7 @@
  "common.rules": "ルール",
  "common.test_connection": "接続をテスト",
  "common.connected": "✔ 接続できました",
- "common.failed": "✘ {error}",
+ "common.failed": "× {error}",
  "common.autostart": "サインイン時に Developer Cloud を起動する",
  "common.projects_folder": "プロジェクトのフォルダ",
  "common.archive_folder": "アーカイブのフォルダ",
