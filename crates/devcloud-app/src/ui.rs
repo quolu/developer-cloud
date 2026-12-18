@@ -1197,7 +1197,8 @@ mod tests {
         s.frame(&mut st, &main, key(egui::Key::Enter));
         assert!(st.tab == Tab::Settings);
         let said = labels(&s.frame(&mut st, &main, vec![]));
-        assert!(said.iter().any(|l| *l == t("common.selected")), "{said:?}");
+        // Linux only: Orca is silent on Enter, so the app says it; macOS / Windows readers announce the selection event themselves (RC9 K4)
+        assert_eq!(said.iter().any(|l| *l == t("common.selected")), cfg!(target_os = "linux"), "{said:?}");
     }
 
     /// RC9 K1: the secret-store failure is a code, so it follows a language switch.
