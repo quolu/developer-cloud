@@ -28,7 +28,7 @@ fn wanted_mac(s: Script) -> Vec<Want> {
             Script::Hant => vec![("pingfang", 0), ("stheiti medium", 0), ("hiragino sans gb", 0)],
             Script::Ko => vec![("applesdgothicneo", 0), ("applegothic", 0)],
             Script::Thai => vec![("thonburi", 0), ("ayuthaya", 0)],
-            Script::Vi => vec![("sfns.ttf", 0), ("helvetica.ttc", 0), ("arial.ttf", 0)],
+            Script::Vi | Script::Latin => vec![("sfns.ttf", 0), ("helvetica.ttc", 0), ("arial.ttf", 0)],
             Script::Deva => vec![("kohinoor.ttc", 0), ("devanagari sangam mn", 0), ("itfdevanagari", 0)],
             Script::Beng => vec![("kohinoorbangla", 0), ("bangla sangam mn", 0)],
             Script::Taml => vec![("tamil sangam mn", 0), ("inaimathi", 0)],
@@ -37,7 +37,6 @@ fn wanted_mac(s: Script) -> Vec<Want> {
             Script::Knda => vec![("notosanskannada", 0), ("kannada sangam mn", 0)],
             Script::Mlym => vec![("malayalam sangam mn", 0)],
             Script::Guru => vec![("gurmukhi sangam mn", 0), ("gurmukhi mn", 0)],
-            Script::Latin => vec![],
         }
 }
 
@@ -48,8 +47,7 @@ fn wanted_win(s: Script) -> Vec<Want> {
             Script::Hant => vec![("msjh", 0), ("mingliu", 0)],
             Script::Ko => vec![("malgun.ttf", 0), ("gulim", 0)],
             Script::Thai => vec![("leelawui", 0), ("tahoma.ttf", 0)],
-            Script::Latin => vec![],
-            Script::Vi => vec![("segoeui.ttf", 0), ("arial.ttf", 0)],
+            Script::Vi | Script::Latin => vec![("segoeui.ttf", 0), ("arial.ttf", 0)],
             _ => vec![("nirmala.ttc", 0), ("nirmala.ttf", 0), ("segoeui.ttf", 0)], // Nirmala UI covers every Indic script
         }
 }
@@ -57,7 +55,7 @@ fn wanted_win(s: Script) -> Vec<Want> {
 fn wanted_linux(s: Script) -> Vec<Want> {
     let noto = |p: &'static str| (p, 0);
         match s {
-            Script::Vi => vec![("notosans-regular", 0), ("notosans-", 0), ("dejavusans.ttf", 0), ("ubuntu-", 0)],
+            Script::Vi | Script::Latin => vec![("notosans-regular", 0), ("notosans-", 0), ("dejavusans.ttf", 0), ("ubuntu-", 0)],
             Script::Ja => vec![("notosanscjkjp", 0), ("notosanscjk-", 0), ("notosansjp", 0), ("sourcehansansjp", 0), ("ipag", 0), ("takao", 0), ("wqy-", 0), ("droidsansfallback", 0)],
             Script::Hans => vec![("notosanscjksc", 0), ("notosanscjk-", 2), ("notosanssc", 0), ("sourcehansanssc", 0), ("wqy-", 0), ("droidsansfallback", 0)],
             Script::Hant => vec![("notosanscjktc", 0), ("notosanscjk-", 3), ("notosanstc", 0), ("sourcehansanstc", 0), ("wqy-", 0), ("droidsansfallback", 0)],
@@ -71,7 +69,6 @@ fn wanted_linux(s: Script) -> Vec<Want> {
             Script::Knda => vec![noto("notosanskannada-"), noto("notosanskannada["), noto("notosanskannadaui"), noto("lohit-kannada")],
             Script::Mlym => vec![noto("notosansmalayalam-"), noto("notosansmalayalam["), noto("notosansmalayalamui"), noto("lohit-malayalam")],
             Script::Guru => vec![noto("notosansgurmukhi-"), noto("notosansgurmukhi["), noto("notosansgurmukhiui"), noto("lohit-gurmukhi")],
-            Script::Latin => vec![],
         }
 }
 
@@ -122,7 +119,7 @@ pub fn plan(locale: &str, all: bool, dirs: &[PathBuf]) -> Vec<(Script, PathBuf, 
     let scripts: Vec<Script> = if all { let mut v = vec![script_of(locale)]; v.extend(ALL); v } else { vec![script_of(locale)] };
     let files = scan(dirs);
     let mut out: Vec<(Script, PathBuf, u32)> = vec![];
-    for s in scripts.into_iter().filter(|s| *s != Script::Latin) {
+    for s in scripts {
         if let Some((p, i)) = pick(&files, s) { if !out.iter().any(|o| o.1 == p) { out.push((s, p, i)); } }
     }
     out
@@ -131,13 +128,19 @@ pub fn plan(locale: &str, all: bool, dirs: &[PathBuf]) -> Vec<(Script, PathBuf, 
 /// Replaces the context's fonts: egui's defaults plus the planned OS fonts as the end of the Proportional and Monospace chains.
 pub fn install(ctx: &egui::Context, locale: &str, all: bool) {
     let mut defs = egui::FontDefinitions::default();
+    let mut primary: Option<Script> = None;
     for (s, path, index) in plan(locale, all, &font_dirs()) {
         let Ok(bytes) = std::fs::read(&path) else { continue };
         let name = format!("os-{s:?}");
         let mut data = egui::FontData::from_owned(bytes);
         data.index = index;
         defs.font_data.insert(name.clone(), std::sync::Arc::new(data));
-        for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] { defs.families.entry(fam).or_default().push(name.clone()); }
+        // The locale's own UI font goes first so Latin, digits and CJK share one baseline and weight; egui's fonts stay behind it for symbols and emoji.
+        let first = primary.is_none();
+        primary.get_or_insert(s);
+        let prop = defs.families.entry(egui::FontFamily::Proportional).or_default();
+        if first { prop.insert(0, name.clone()); } else { prop.push(name.clone()); }
+        defs.families.entry(egui::FontFamily::Monospace).or_default().push(name.clone());
     }
     ctx.set_fonts(defs);
 }

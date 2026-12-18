@@ -1,5 +1,6 @@
 //! The whole UI as plain egui code over a `Backend`, so it renders the same in the window, in tests and in screenshots.
 use crate::i18n::{self, t, tf};
+use crate::theme;
 use devcloud_core::config::Config;
 use devcloud_core::control::Request;
 use devcloud_core::core::{DaemonState, Snapshot};
@@ -114,16 +115,18 @@ fn parse_smb(url: &str) -> (String, String, String) {
 }
 
 pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
+    theme::apply(ui.ctx());
     for n in be.take_notices() { absorb(st, be, n); }
-    egui::CentralPanel::default().show_inside(ui, |ui| {
+    let configured = be.configured();
+    if configured { main_header(ui, st, be); } else { wizard_chrome(ui, st, be); }
+    egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24))).show_inside(ui, |ui| {
         if let Some((good, m)) = st.banner.clone() {
-            ui.horizontal(|ui| {
-                ui.colored_label(if good { egui::Color32::from_rgb(40, 150, 70) } else { egui::Color32::from_rgb(200, 60, 50) }, &m);
-                if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; }
-            });
-            ui.separator();
+            theme::card(ui, |ui| ui.horizontal(|ui| {
+                ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; } });
+            }));
         }
-        if !be.configured() { wizard(ui, st, be); } else { main_view(ui, st, be); }
+        if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, be) } }
     });
 }
 
@@ -147,89 +150,114 @@ fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
 // ---------------------------------------------------------------- wizard
 
 fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, label: &str, value: &mut String) {
+    ui.label(theme::secondary(label));
     ui.horizontal(|ui| {
-        ui.label(label);
-        ui.add(egui::TextEdit::singleline(value).desired_width(360.0));
+        let w = (ui.available_width() - 130.0).max(120.0);
+        ui.add(egui::TextEdit::singleline(value).desired_width(w).margin(egui::Margin::symmetric(8, 6)));
         if ui.button(t("common.browse")).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
+    });
+}
+
+/// A labelled single-line field.
+fn field(ui: &mut egui::Ui, label: String, value: &mut String, password: bool) {
+    ui.label(theme::secondary(label));
+    ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)));
+}
+
+fn wizard_ready(st: &UiState) -> bool {
+    match st.wiz.step { 1 => root_problem(&st.wiz.root).is_none() && !st.wiz.root.trim().is_empty(), 2 => matches!(st.wiz.probe, Some(Ok(()))), _ => true }
+}
+
+/// Header (icon, title, language), 4-step progress bar and the pinned footer with Back / Next.
+fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
+    egui::Panel::top("wiz-head").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(24, 14))).show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(theme::app_icon(ui.ctx(), 28.0));
+            ui.label(egui::RichText::new(t("wizard.title")).size(22.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { language_picker(ui, be); ui.label(theme::secondary(t("settings.language"))); });
+        });
+        ui.horizontal(|ui| {
+            let w = ((ui.available_width() - 150.0 - 3.0 * ui.spacing().item_spacing.x) / 4.0).max(20.0);
+            for i in 0..4 {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), egui::Sense::hover());
+                ui.painter().rect_filled(r, 3.0, if i <= st.wiz.step { theme::BLUE } else { theme::CARD_BORDER });
+            }
+            ui.label(theme::secondary(tf("wizard.step", &[("n", &(st.wiz.step + 1).to_string()), ("total", "4")])));
+        });
+    });
+    egui::Panel::bottom("wiz-foot").frame(egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0_f32, theme::CARD_BORDER)).inner_margin(egui::Margin::symmetric(24, 12))).show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            if st.wiz.step > 0 && theme::button(ui, &t("common.back"), egui::vec2(104.0, 44.0), true).clicked() { st.wiz.step -= 1; }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if st.wiz.step < 3 { if theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)).clicked() { st.wiz.step += 1; } }
+                else {
+                    if theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting).clicked() {
+                        st.wiz.starting = true; st.wiz.error = None;
+                        let cfg = wizard_config(&st.wiz, be);
+                        let pw = (st.wiz.dest_smb && !st.wiz.smb_pass.is_empty()).then(|| st.wiz.smb_pass.clone());
+                        if be.autostart_enabled() != st.wiz.autostart { if let Err(e) = be.set_autostart(st.wiz.autostart) { st.wiz.error = Some(tf("wizard.autostart_error", &[("error", &e)])); } }
+                        be.finish_setup(cfg, pw);
+                        st.wiz.smb_pass.clear();
+                    }
+                    if st.wiz.starting { ui.spinner(); }
+                }
+            });
+        });
     });
 }
 
 fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if st.wiz.root.is_empty() { if let Some(d) = be.default_developer_root() { st.wiz.root = d.display().to_string(); } }
-    ui.heading(t("wizard.title"));
-    ui.horizontal(|ui| { ui.label(tf("wizard.step", &[("n", &(st.wiz.step + 1).to_string()), ("total", "4")])); if st.wiz.step == 0 { ui.add_space(12.0); ui.label(t("settings.language")); language_picker(ui, be); } });
-    ui.separator();
-    match st.wiz.step {
-        0 => {
-            ui.label(t("wizard.intro1"));
-            ui.add_space(6.0);
-            ui.label(t("wizard.intro2"));
-            ui.label(t("wizard.intro3"));
-            ui.label(t("wizard.intro4"));
-            #[cfg(target_os = "macos")]
-            { ui.add_space(6.0); ui.colored_label(egui::Color32::from_rgb(180, 120, 20), t("wizard.macos_note")); }
-            ui.add_space(6.0);
-            ui.label(t("wizard.privacy"));
-        }
-        1 => {
-            ui.label(t("wizard.root_prompt"));
-            folder_row(ui, be, &t("common.projects_folder"), &mut st.wiz.root);
-            if let Some(m) = root_problem(&st.wiz.root) { ui.colored_label(egui::Color32::from_rgb(200, 60, 50), m); }
-            let safe = auto_protected(Path::new(&st.wiz.root));
-            if !safe.is_empty() { ui.add_space(6.0); ui.label(t("wizard.protected")); for s in safe { ui.label(format!("   • {s}")); } }
-        }
-        2 => {
-            ui.label(t("wizard.dest_prompt"));
-            ui.horizontal(|ui| { ui.radio_value(&mut st.wiz.dest_smb, false, t("wizard.dest_folder")); });
-            ui.horizontal(|ui| { ui.radio_value(&mut st.wiz.dest_smb, true, t("wizard.dest_smb")); });
-            ui.add_space(6.0);
-            if !st.wiz.dest_smb { folder_row(ui, be, &t("common.archive_folder"), &mut st.wiz.remote); } else {
-                egui::Grid::new("smb").num_columns(2).show(ui, |ui| {
-                    ui.label(t("common.server")); ui.text_edit_singleline(&mut st.wiz.smb_server); ui.end_row();
-                    ui.label(t("common.share")); ui.text_edit_singleline(&mut st.wiz.smb_share); ui.end_row();
-                    ui.label(t("common.user")); ui.text_edit_singleline(&mut st.wiz.smb_user); ui.end_row();
-                    ui.label(t("common.password")); ui.add(egui::TextEdit::singleline(&mut st.wiz.smb_pass).password(true)); ui.end_row();
-                    #[cfg(target_os = "macos")]
-                    { ui.label(t("wizard.mount_folder")); ui.text_edit_singleline(&mut st.wiz.mount_point); ui.end_row(); }
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        match st.wiz.step {
+            0 => {
+                theme::card(ui, |ui| {
+                    ui.label(egui::RichText::new(t("wizard.intro1")).size(16.0));
+                    ui.add_space(4.0);
+                    ui.label(t("wizard.intro2")); ui.label(t("wizard.intro3")); ui.label(t("wizard.intro4"));
                 });
-                ui.label(t("wizard.password_note"));
+                #[cfg(target_os = "macos")]
+                theme::callout(ui, &t("wizard.macos_note"));
+                ui.label(theme::secondary(t("wizard.privacy")));
             }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.add_enabled(!st.wiz.probing, egui::Button::new(t("common.test_connection"))).clicked() {
-                    st.wiz.probing = true; st.wiz.probe = None;
-                    be.probe(wizard_config(&st.wiz, be));
+            1 => theme::card(ui, |ui| {
+                ui.label(theme::title(t("wizard.root_prompt")));
+                folder_row(ui, be, &t("common.projects_folder"), &mut st.wiz.root);
+                if let Some(m) = root_problem(&st.wiz.root) { ui.colored_label(theme::RED, m); }
+                let safe = auto_protected(Path::new(&st.wiz.root));
+                if !safe.is_empty() { ui.label(theme::secondary(t("wizard.protected"))); for s in safe { ui.label(format!("   • {s}")); } }
+            }),
+            2 => theme::card(ui, |ui| {
+                ui.label(theme::title(t("wizard.dest_prompt")));
+                ui.radio_value(&mut st.wiz.dest_smb, false, t("wizard.dest_folder"));
+                ui.radio_value(&mut st.wiz.dest_smb, true, t("wizard.dest_smb"));
+                if !st.wiz.dest_smb { folder_row(ui, be, &t("common.archive_folder"), &mut st.wiz.remote); } else {
+                    field(ui, t("common.server"), &mut st.wiz.smb_server, false);
+                    field(ui, t("common.share"), &mut st.wiz.smb_share, false);
+                    field(ui, t("common.user"), &mut st.wiz.smb_user, false);
+                    field(ui, t("common.password"), &mut st.wiz.smb_pass, true);
+                    #[cfg(target_os = "macos")]
+                    field(ui, t("wizard.mount_folder"), &mut st.wiz.mount_point, false);
+                    ui.label(theme::secondary(t("wizard.password_note")));
                 }
-                if st.wiz.probing { ui.spinner(); ui.label(t("common.checking")); }
-                match &st.wiz.probe { Some(Ok(())) => { ui.colored_label(egui::Color32::from_rgb(40, 150, 70), t("wizard.probe_ok")); } Some(Err(e)) => { ui.colored_label(egui::Color32::from_rgb(200, 60, 50), tf("common.failed", &[("error", e.as_str())])); } None => {} }
-            });
+                ui.horizontal(|ui| {
+                    if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing).clicked() {
+                        st.wiz.probing = true; st.wiz.probe = None;
+                        be.probe(wizard_config(&st.wiz, be));
+                    }
+                    if st.wiz.probing { ui.spinner(); ui.label(t("common.checking")); }
+                    match &st.wiz.probe { Some(Ok(())) => { ui.colored_label(theme::GREEN, t("wizard.probe_ok")); } Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); } None => {} }
+                });
+            }),
+            _ => theme::card(ui, |ui| {
+                ui.label(theme::title(t("common.rules")));
+                ui.horizontal(|ui| { ui.label(t("wizard.idle_before")); ui.add(egui::DragValue::new(&mut st.wiz.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
+                ui.horizontal(|ui| { ui.label(t("wizard.compression")); ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19)); });
+                ui.checkbox(&mut st.wiz.autostart, t("common.autostart"));
+                ui.label(theme::secondary(t("wizard.pin_hint")));
+                if let Some(e) = &st.wiz.error { ui.colored_label(theme::RED, e); }
+            }),
         }
-        _ => {}
-    }
-    if st.wiz.step == 3 {
-        ui.label(t("common.rules"));
-        egui::Grid::new("rules").num_columns(2).show(ui, |ui| {
-            ui.label(t("wizard.idle_before")); ui.horizontal(|ui| { ui.add(egui::DragValue::new(&mut st.wiz.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); }); ui.end_row();
-            ui.label(t("wizard.compression")); ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19)); ui.end_row();
-            ui.label(t("common.autostart")); ui.checkbox(&mut st.wiz.autostart, ""); ui.end_row();
-        });
-        ui.label(t("wizard.pin_hint"));
-        if let Some(e) = &st.wiz.error { ui.colored_label(egui::Color32::from_rgb(200, 60, 50), e); }
-    }
-    ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        if st.wiz.step > 0 && ui.button(t("common.back")).clicked() { st.wiz.step -= 1; }
-        let ready = match st.wiz.step { 1 => root_problem(&st.wiz.root).is_none() && !st.wiz.root.trim().is_empty(), 2 => matches!(st.wiz.probe, Some(Ok(()))), _ => true };
-        if st.wiz.step < 3 { if ui.add_enabled(ready, egui::Button::new(t("common.next"))).clicked() { st.wiz.step += 1; } }
-        else if ui.add_enabled(!st.wiz.starting, egui::Button::new(t("wizard.start"))).clicked() {
-            st.wiz.starting = true; st.wiz.error = None;
-            let cfg = wizard_config(&st.wiz, be);
-            let pw = (st.wiz.dest_smb && !st.wiz.smb_pass.is_empty()).then(|| st.wiz.smb_pass.clone());
-            if be.autostart_enabled() != st.wiz.autostart { if let Err(e) = be.set_autostart(st.wiz.autostart) { st.wiz.error = Some(tf("wizard.autostart_error", &[("error", &e)])); } }
-            be.finish_setup(cfg, pw);
-            st.wiz.smb_pass.clear();
-        }
-        if st.wiz.starting { ui.spinner(); }
     });
 }
 
@@ -263,51 +291,66 @@ pub fn auto_protected(root: &Path) -> Vec<String> {
 
 // ---------------------------------------------------------------- main view
 
-fn main_view(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    ui.horizontal(|ui| {
-        ui.heading(t("app.name"));
-        ui.add_space(12.0);
-        ui.selectable_value(&mut st.tab, Tab::Dashboard, t("tab.dashboard"));
-        ui.selectable_value(&mut st.tab, Tab::Settings, t("tab.settings"));
-        ui.selectable_value(&mut st.tab, Tab::Logs, t("tab.logs"));
+fn main_header(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
+    egui::Panel::top("head").frame(egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0_f32, theme::CARD_BORDER)).inner_margin(egui::Margin::symmetric(24, 12))).show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.add(theme::app_icon(ui.ctx(), 24.0));
+            ui.label(egui::RichText::new(t("app.name")).size(20.0).strong());
+            ui.add_space(12.0);
+            for (tab, key) in [(Tab::Dashboard, "tab.dashboard"), (Tab::Settings, "tab.settings"), (Tab::Logs, "tab.logs")] {
+                let on = st.tab == tab;
+                let clicked = if on { theme::primary(ui, &t(key), egui::vec2(110.0, 36.0), true).clicked() } else { theme::button(ui, &t(key), egui::vec2(110.0, 36.0), true).clicked() };
+                if clicked { st.tab = tab; }
+            }
+            if let Some(s) = be.snapshot() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (txt, col) = match s.state { DaemonState::Online => (t("status.online_line"), theme::GREEN), DaemonState::Offline => (format!("● {}", t("status.offline")), theme::RED), DaemonState::Paused => (format!("● {}", t("status.paused")), theme::AMBER) };
+                    theme::badge(ui, &txt, col);
+                });
+            }
+        });
     });
-    ui.separator();
-    match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, be) }
 }
 
 fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     let Some(s) = be.snapshot() else { ui.horizontal(|ui| { ui.spinner(); ui.label(t("common.starting")); }); return };
-    ui.horizontal(|ui| {
-        let (txt, col) = match s.state { DaemonState::Online => (t("status.online_line"), egui::Color32::from_rgb(40, 150, 70)), DaemonState::Offline => (t("status.offline_line"), egui::Color32::from_rgb(200, 130, 20)), DaemonState::Paused => (t("status.paused_line"), egui::Color32::from_rgb(120, 120, 130)) };
-        ui.colored_label(col, txt);
-    });
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(tf("dashboard.freed", &[("size", &gib(s.freed_bytes))])).strong());
-        ui.label(tf("dashboard.in_archive", &[("size", &gib(s.remote_bytes))]));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if s.paused { if ui.button(t("dashboard.resume")).clicked() { be.request("pause", Request::SetPaused { paused: false }); } }
-            else if ui.button(t("dashboard.pause")).clicked() { be.request("pause", Request::SetPaused { paused: true }); }
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(tf("dashboard.freed", &[("size", &gib(s.freed_bytes))])).size(26.0).strong());
+                ui.label(theme::secondary(tf("dashboard.in_archive", &[("size", &gib(s.remote_bytes))])));
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (key, want) = if s.paused { ("dashboard.resume", false) } else { ("dashboard.pause", true) };
+                if theme::button(ui, &t(key), egui::vec2(140.0, 40.0), true).clicked() { be.request("pause", Request::SetPaused { paused: want }); }
+            });
         });
+        match s.state {
+            DaemonState::Offline => { ui.colored_label(theme::RED, t("status.offline_line").trim_start_matches("● ")); }
+            DaemonState::Paused => { ui.colored_label(theme::AMBER, t("status.paused_line").trim_start_matches("● ")); }
+            DaemonState::Online => {}
+        }
     });
     ui.horizontal(|ui| {
-        ui.label(t("dashboard.search")); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(180.0));
-        ui.label(t("dashboard.sort"));
+        ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(200.0).margin(egui::Margin::symmetric(8, 6)));
+        ui.add_space(10.0);
+        ui.label(theme::secondary(t("dashboard.sort")));
         ui.selectable_value(&mut st.sort, Sort::Name, t("dashboard.sort_name")); ui.selectable_value(&mut st.sort, Sort::State, t("dashboard.sort_state")); ui.selectable_value(&mut st.sort, Sort::Recent, t("dashboard.sort_recent"));
     });
-    ui.separator();
     let mut rows: Vec<_> = s.projects.iter().filter(|p| st.filter.is_empty() || p.name.to_lowercase().contains(&st.filter.to_lowercase())).collect();
     match st.sort { Sort::Name => rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())), Sort::State => rows.sort_by(|a, b| a.state.cmp(&b.state).then(a.name.cmp(&b.name))), Sort::Recent => rows.sort_by(|a, b| b.last_active.cmp(&a.last_active)) }
-    if rows.is_empty() { ui.label(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") }); }
     let root = be.config().map(|c| c.developer_root);
     let now = be.now();
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        egui::Grid::new("projects").num_columns(4).striped(true).spacing([14.0, 6.0]).show(ui, |ui| {
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| theme::card(ui, |ui| {
+        if rows.is_empty() { ui.label(theme::secondary(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") })); }
+        ui.spacing_mut().button_padding = egui::vec2(9.0, 6.0);
+        egui::Grid::new("projects").num_columns(4).striped(true).spacing([12.0, 10.0]).show(ui, |ui| {
             for p in rows {
                 let working = matches!(p.state.as_str(), "MIRRORING" | "EVICTING" | "HYDRATING") || st.busy.contains(&format!("evict:{}", p.name)) || st.busy.contains(&format!("restore:{}", p.name));
                 ui.label(egui::RichText::new(&p.name).strong());
-                let (word, col) = match p.state.as_str() { "EVICTED" => (t("project.on_archive"), egui::Color32::from_rgb(70, 110, 200)), "LOCAL" if p.pinned => (t("project.pinned"), egui::Color32::from_rgb(150, 100, 190)), "LOCAL" => (t("project.local"), egui::Color32::from_rgb(40, 150, 70)), "MIRRORING" => (t("project.archiving"), egui::Color32::from_rgb(200, 130, 20)), "EVICTING" => (t("project.moving"), egui::Color32::from_rgb(200, 130, 20)), _ => (t("project.restoring"), egui::Color32::from_rgb(200, 130, 20)) };
-                ui.horizontal(|ui| { ui.colored_label(col, word); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { ui.spinner(); } });
-                ui.label(ago(now, p.last_active));
+                let (word, col) = match p.state.as_str() { "EVICTED" => (t("project.on_archive"), theme::SKY), "LOCAL" if p.pinned => (t("project.pinned"), theme::VIOLET), "LOCAL" => (t("project.local"), theme::GREEN), _ => (match p.state.as_str() { "MIRRORING" => t("project.archiving"), "EVICTING" => t("project.moving"), _ => t("project.restoring") }, theme::AMBER) };
+                ui.horizontal(|ui| { theme::badge(ui, &word, col); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { ui.spinner(); } });
+                ui.label(theme::secondary(ago(now, p.last_active)));
                 ui.horizontal(|ui| {
                     if p.pinned { if ui.button(t("project.unpin")).clicked() { be.request("pin", Request::Unpin { project: p.name.clone() }); } } else if ui.button(t("project.pin")).clicked() { be.request("pin", Request::Pin { project: p.name.clone() }); }
                     if ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict"))).clicked() { st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
@@ -317,7 +360,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.end_row();
             }
         });
-    });
+    }));
 }
 
 fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
@@ -327,50 +370,52 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         st.draft = Some(SettingsDraft { scanners: cfg.scanner_images.join(", "), pins: cfg.pins.join(", "), idle_hours: (cfg.idle_secs / 3600).max(1), smb_pass: String::new(), smb_server: srv, smb_user: usr, smb_share: share, autostart: be.autostart_enabled(), cfg });
     }
     let mut d = st.draft.clone().unwrap();
-    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-        ui.label(egui::RichText::new(t("settings.folders")).strong());
-        let mut root = d.cfg.developer_root.display().to_string();
-        folder_row(ui, be, &t("common.projects_folder"), &mut root); d.cfg.developer_root = PathBuf::from(root);
-        let mut rem = d.cfg.remote_root.display().to_string();
-        folder_row(ui, be, &t("common.archive_folder"), &mut rem); d.cfg.remote_root = PathBuf::from(rem);
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(t("common.rules")).strong());
-        ui.horizontal(|ui| { ui.label(t("settings.idle_after")); ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
-        ui.horizontal(|ui| { ui.label(t("settings.compression")); ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19)); });
-        ui.horizontal(|ui| { ui.label(t("settings.pins")); ui.add(egui::TextEdit::singleline(&mut d.pins).desired_width(260.0)); });
-        ui.horizontal(|ui| { ui.label(t("settings.scanners")); ui.add(egui::TextEdit::singleline(&mut d.scanners).desired_width(260.0)); });
-        ui.label(t("settings.scanners_note"));
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(t("settings.share")).strong());
-        if d.cfg.mount.is_none() && d.smb_server.is_empty() { ui.label(t("settings.share_unused")); }
-        egui::Grid::new("smbs").num_columns(2).show(ui, |ui| {
-            ui.label(t("common.server")); ui.text_edit_singleline(&mut d.smb_server); ui.end_row();
-            ui.label(t("common.share")); ui.text_edit_singleline(&mut d.smb_share); ui.end_row();
-            ui.label(t("common.user")); ui.text_edit_singleline(&mut d.smb_user); ui.end_row();
-            ui.label(t("settings.new_password")); ui.add(egui::TextEdit::singleline(&mut d.smb_pass).password(true)); ui.end_row();
+    let body_h = (ui.available_height() - 64.0).max(100.0);
+    egui::ScrollArea::vertical().max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+        theme::card(ui, |ui| {
+            ui.label(theme::title(t("settings.folders")));
+            let mut root = d.cfg.developer_root.display().to_string();
+            folder_row(ui, be, &t("common.projects_folder"), &mut root); d.cfg.developer_root = PathBuf::from(root);
+            let mut rem = d.cfg.remote_root.display().to_string();
+            folder_row(ui, be, &t("common.archive_folder"), &mut rem); d.cfg.remote_root = PathBuf::from(rem);
         });
-        if !d.smb_server.is_empty() && !d.smb_user.is_empty() {
-            let has = be.has_smb_password(&d.smb_server, &d.smb_user);
+        theme::card(ui, |ui| {
+            ui.label(theme::title(t("common.rules")));
+            ui.horizontal(|ui| { ui.label(t("settings.idle_after")); ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
+            ui.horizontal(|ui| { ui.label(t("settings.compression")); ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19)); });
+            field(ui, t("settings.pins"), &mut d.pins, false);
+            field(ui, t("settings.scanners"), &mut d.scanners, false);
+            ui.label(theme::secondary(t("settings.scanners_note")));
+        });
+        theme::card(ui, |ui| {
+            ui.label(theme::title(t("settings.share")));
+            if d.cfg.mount.is_none() && d.smb_server.is_empty() { ui.label(theme::secondary(t("settings.share_unused"))); }
+            field(ui, t("common.server"), &mut d.smb_server, false);
+            field(ui, t("common.share"), &mut d.smb_share, false);
+            field(ui, t("common.user"), &mut d.smb_user, false);
+            field(ui, t("settings.new_password"), &mut d.smb_pass, true);
+            if !d.smb_server.is_empty() && !d.smb_user.is_empty() {
+                let has = be.has_smb_password(&d.smb_server, &d.smb_user);
+                ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!d.smb_pass.is_empty(), egui::Button::new(t("settings.save_pw"))).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, t("settings.pw_saved_banner").into())); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, e)) } }
+                    if ui.add_enabled(has, egui::Button::new(t("settings.delete_pw"))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, e)); } }
+                });
+            }
             ui.horizontal(|ui| {
-                ui.label(if has { t("settings.pw_saved") } else { t("settings.pw_none") });
-                if ui.add_enabled(!d.smb_pass.is_empty(), egui::Button::new(t("settings.save_pw"))).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, t("settings.pw_saved_banner").into())); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, e)) } }
-                if ui.add_enabled(has, egui::Button::new(t("settings.delete_pw"))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, e)); } }
+                if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() { st.busy.insert("probe".into()); st.probe_result = None; apply_draft(&mut d); be.probe(d.cfg.clone()); }
+                if st.busy.contains("probe") { ui.spinner(); }
+                match &st.probe_result { Some(Ok(())) => { ui.colored_label(theme::GREEN, t("common.connected")); } Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); } None => {} }
             });
-        }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() { st.busy.insert("probe".into()); st.probe_result = None; apply_draft(&mut d); be.probe(d.cfg.clone()); }
-            if st.busy.contains("probe") { ui.spinner(); }
-            match &st.probe_result { Some(Ok(())) => { ui.colored_label(egui::Color32::from_rgb(40, 150, 70), t("common.connected")); } Some(Err(e)) => { ui.colored_label(egui::Color32::from_rgb(200, 60, 50), tf("common.failed", &[("error", e.as_str())])); } None => {} }
         });
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(t("settings.system")).strong());
-        if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, e)); d.autostart = be.autostart_enabled(); } }
-        ui.horizontal(|ui| { ui.label(t("settings.language")); if language_picker(ui, be) { d.cfg.language = i18n::preference(); } });
-        ui.add_space(10.0);
+        theme::card(ui, |ui| {
+            ui.label(theme::title(t("settings.system")));
+            if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, e)); d.autostart = be.autostart_enabled(); } }
+            ui.horizontal(|ui| { ui.label(t("settings.language")); if language_picker(ui, be) { d.cfg.language = i18n::preference(); } });
+        });
         if let Some((n, cfg)) = st.root_switch.clone() {
-            ui.group(|ui| {
-                ui.colored_label(egui::Color32::from_rgb(200, 130, 20), tf("settings.root_warn", &[("n", &n.to_string())]));
+            theme::card(ui, |ui| {
+                ui.colored_label(theme::AMBER, tf("settings.root_warn", &[("n", &n.to_string())]));
                 ui.label(t("settings.root_ask"));
                 ui.horizontal(|ui| {
                     if ui.button(tf("settings.restore_switch", &[("n", &n.to_string())])).clicked() { st.busy.insert("save_restore".into()); be.request("save_restore", Request::RestoreAllAndSave { config: cfg.clone() }); st.root_switch = None; }
@@ -378,17 +423,18 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 });
             });
         }
-        ui.horizontal(|ui| {
-            if ui.add_enabled(!st.busy.contains("save"), egui::Button::new(t("settings.save"))).clicked() {
-                apply_draft(&mut d);
-                if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
-                st.busy.insert("save".into());
-                be.request("save", Request::SaveConfig { config: d.cfg.clone() });
-            }
-            if ui.button(t("settings.discard")).clicked() { st.draft = None; }
-            if st.busy.contains("save") || st.busy.contains("save_restore") { ui.spinner(); }
-            if st.restart_needed && ui.button(t("settings.restart")).clicked() { be.relaunch(); }
-        });
+    });
+    ui.separator();
+    ui.horizontal(|ui| {
+        if theme::primary(ui, &t("settings.save"), egui::vec2(130.0, 44.0), !st.busy.contains("save")).clicked() {
+            apply_draft(&mut d);
+            if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
+            st.busy.insert("save".into());
+            be.request("save", Request::SaveConfig { config: d.cfg.clone() });
+        }
+        if theme::button(ui, &t("settings.discard"), egui::vec2(110.0, 44.0), true).clicked() { st.draft = None; }
+        if st.busy.contains("save") || st.busy.contains("save_restore") { ui.spinner(); }
+        if st.restart_needed && theme::button(ui, &t("settings.restart"), egui::vec2(110.0, 44.0), true).clicked() { be.relaunch(); }
     });
     if st.draft.is_some() { st.draft = Some(d); }
 }
@@ -405,8 +451,13 @@ fn apply_draft(d: &mut SettingsDraft) {
 
 fn logs(ui: &mut egui::Ui, be: &dyn Backend) {
     let lines = be.logs();
-    ui.horizontal(|ui| { ui.label(t("logs.header")); if ui.button(t("common.copy")).clicked() { ui.ctx().copy_text(lines.join("\n")); } });
-    egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| { for l in &lines { ui.label(egui::RichText::new(l).monospace().size(11.0)); } });
+    theme::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(theme::title(t("logs.header")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if theme::button(ui, &t("common.copy"), egui::vec2(90.0, 36.0), true).clicked() { ui.ctx().copy_text(lines.join("\n")); } });
+        });
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| { for l in &lines { ui.label(egui::RichText::new(l).monospace().color(theme::TEXT2)); } });
+    });
 }
 
 #[cfg(test)]
@@ -449,6 +500,8 @@ mod tests {
 
     /// Renders `frames` frames of the UI into an RGBA image; returns (pixels, distinct colours).
     fn render(st: &mut UiState, be: &dyn Backend, w: usize, h: usize, name: &str) -> usize {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en"); // the build machine has no CJK font; English shows the layout
         let ctx = egui::Context::default();
         let mut r = EguiSoftwareRender::new(ColorFieldOrder::Rgba);
         let mut buf = vec![[27u8, 27, 31, 255]; w * h];
@@ -470,22 +523,22 @@ mod tests {
     fn wizard_steps_render_and_gate_next_button() {
         let be = Fake { configured: false, ..Default::default() };
         let mut st = UiState::new();
-        assert!(render(&mut st, &be, 940, 640, "wizard0") > 8, "welcome page draws text and widgets");
+        assert!(render(&mut st, &be, 800, 560, "wizard0") > 8, "welcome page draws text and widgets");
         st.wiz.step = 2; st.wiz.dest_smb = true;
-        assert!(render(&mut st, &be, 940, 640, "wizard2_smb") > 8);
+        assert!(render(&mut st, &be, 800, 560, "wizard2_smb") > 8);
         st.wiz.step = 3;
-        assert!(render(&mut st, &be, 940, 640, "wizard3") > 8);
+        assert!(render(&mut st, &be, 800, 560, "wizard3") > 8);
     }
 
     #[test]
     fn dashboard_settings_logs_render() {
         let be = dash();
         let mut st = UiState::new();
-        assert!(render(&mut st, &be, 940, 640, "dashboard") > 12);
+        assert!(render(&mut st, &be, 800, 560, "dashboard") > 12);
         st.tab = Tab::Settings;
-        assert!(render(&mut st, &be, 940, 700, "settings") > 12);
+        assert!(render(&mut st, &be, 800, 560, "settings") > 12);
         st.tab = Tab::Logs;
-        assert!(render(&mut st, &be, 940, 400, "logs") > 6);
+        assert!(render(&mut st, &be, 800, 400, "logs") > 6);
     }
 
     #[test]
@@ -493,7 +546,7 @@ mod tests {
         let mut be = dash();
         be.snap.as_mut().unwrap().state = DaemonState::Paused; be.snap.as_mut().unwrap().paused = true;
         let mut st = UiState::new();
-        assert!(render(&mut st, &be, 940, 400, "dashboard_paused") > 12);
+        assert!(render(&mut st, &be, 800, 400, "dashboard_paused") > 12);
     }
 
     #[test]
