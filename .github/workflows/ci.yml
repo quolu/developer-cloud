@@ -14,6 +14,8 @@ jobs:
       - name: No private names, addresses or secrets in tracked files
         env: { LEAK_PATTERNS: "${{ vars.LEAK_PATTERNS }}" }
         run: sh scripts/check-leaks.sh
+      - name: UI catalogs - 43 LTR locales, key and placeholder parity, no hardcoded text
+        run: python3 scripts/check-i18n.py
       - name: Every dependency is permissively licensed (no GPL/AGPL-only crates)
         run: python3 scripts/check-licenses.py
 

@@ -25,6 +25,9 @@ pub struct Config {
     /// Projects that are never evicted.
     #[serde(default)]
     pub pins: Vec<String>,
+    /// UI language id (e.g. "ja", "pt-BR"). Empty = follow the system language.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

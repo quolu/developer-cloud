@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- **43 interface languages** (Japanese source plus 42 left-to-right locales, from `crates/devcloud-app/i18n/`). The language follows the system by default; Settings and the first-run wizard switch it live in every window and the tray, no restart, and store it as `language` in `config.toml` (empty = system). Scripts the UI needs are drawn with fonts already installed on the OS (nothing bundled). `scripts/check-i18n.py` keeps all catalogs in step in CI.
 - **Desktop app** for Linux, macOS and Windows: tray / menu bar icon, first-run setup wizard (folder pickers, SMB share with *Test connection*, idle rules), dashboard (freed space, pin / evict now / restore now / open folder, pause), settings with a safe projects-folder switch, redacted activity log. The window exists only while open.
 - **Control port**: one local socket for the app and the CLI; `devcloud` now talks to the running daemon and falls back to the files when none runs. New commands `hydrate`, `pause`, `resume`, `stop`.
 - **Config**: atomic save, hot reload of idle time, compression level, archive folder, pins; per-user default location (v1 `~/.config/devcloud/config.toml` is still found). Password storage in the OS secret store.
