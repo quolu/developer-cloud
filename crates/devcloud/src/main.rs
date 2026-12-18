@@ -42,8 +42,12 @@ fn via_daemon(cl: &mut Client, cmd: &str, project: Option<&String>) -> Result<bo
     Ok(true)
 }
 
+/// `devcloud --version` output.
+fn version_line() -> String { format!("devcloud {}", env!("CARGO_PKG_VERSION")) }
+
 fn main() {
     let mut a: Vec<String> = std::env::args().skip(1).collect();
+    if matches!(a.first().map(String::as_str), Some("--version" | "-V")) { println!("{}", version_line()); return; }
     // The config path is optional: `devcloud status` finds the per-user config (or the v1 one).
     let config_path = if a.first().map_or(false, |x| COMMANDS.contains(&x.as_str()) && !Path::new(x).is_file()) { discover_config() } else if a.is_empty() { None } else { Some(PathBuf::from(a.remove(0))) };
     if a.is_empty() { eprintln!("{USAGE}"); exit(2) }
@@ -76,4 +80,10 @@ fn main() {
         Ok(())
     };
     if let Err(e) = run() { eprintln!("error: {e}"); exit(1) }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn version_line_names_the_workspace_version() { assert_eq!(super::version_line(), "devcloud 2.0.0"); }
 }

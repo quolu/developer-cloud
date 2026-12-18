@@ -3,7 +3,9 @@
 mod app;
 mod fonts;
 mod i18n;
+mod localtime;
 mod p6;
+mod share;
 mod theme;
 mod tray;
 mod ui;
@@ -40,7 +42,7 @@ fn main() {
         }
     };
     i18n::set_language(cfg.as_ref().map_or("", |c| c.language.as_str()));
-    let backend = app::AppBackend::new(config_path, lock);
+    let backend = app::AppBackend::new(config_path, lock, cfg.clone());
     if let Some(c) = cfg { backend.start(c); }
     if let Err(e) = window::run(backend, args.iter().any(|a| a == "--show")) { eprintln!("error: {e}"); std::process::exit(1) }
 }

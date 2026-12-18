@@ -14,7 +14,9 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::window::{Window, WindowId};
 
-pub enum UserEvent { Show, Quit, TogglePause, Wake, LanguageChanged, Status(TrayStatus) }
+pub enum UserEvent { Show, Quit, TogglePause, Wake, LanguageChanged, Status(TrayStatus), Access(egui_winit::accesskit_winit::Event) }
+
+impl From<egui_winit::accesskit_winit::Event> for UserEvent { fn from(e: egui_winit::accesskit_winit::Event) -> Self { UserEvent::Access(e) } }
 
 /// Field order matters: egui_winit, surface, then window (Wayland clipboard crashes otherwise).
 struct Win { egui_winit: egui_winit::State, surface: softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>, window: Rc<Window> }
@@ -48,10 +50,13 @@ impl Shell {
     fn open_window(&mut self, el: &ActiveEventLoop) {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.focus_window(); return; }
         let icon = winit::window::Icon::from_rgba(crate::tray::icon_rgba_n(crate::tray::IconState::Idle, 64), 64, 64).ok();
-        let attrs = Window::default_attributes().with_title(t("app.name")).with_window_icon(icon).with_inner_size(winit::dpi::LogicalSize::new(880.0, 620.0)).with_min_inner_size(winit::dpi::LogicalSize::new(780.0, 540.0));
+        let attrs = Window::default_attributes().with_title(t("app.name")).with_window_icon(icon).with_visible(false).with_inner_size(winit::dpi::LogicalSize::new(880.0, 620.0)).with_min_inner_size(winit::dpi::LogicalSize::new(780.0, 540.0));
         let Ok(window) = el.create_window(attrs).map(Rc::new) else { return };
         let Ok(surface) = softbuffer::Surface::new(&self.sb, window.clone()) else { return };
-        let egui_winit = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
+        let mut egui_winit = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
+        // Screen readers (VoiceOver, UI Automation, AT-SPI) attach before the window is shown, as accesskit_winit requires.
+        egui_winit.init_accesskit(el, &window, self.proxy.clone());
+        window.set_visible(true);
         window.request_redraw();
         self.win = Some(Win { egui_winit, surface, window });
     }
@@ -96,6 +101,14 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::LanguageChanged => {
                 if let Some(t) = &self.tray { t.set(&self.backend.tray_status()); }
                 if let Some(w) = &self.win { w.window.set_title(&t("app.name")); w.window.request_redraw(); }
+            }
+            UserEvent::Access(ev) => {
+                use egui_winit::accesskit_winit::WindowEvent as A;
+                match ev.window_event {
+                    A::InitialTreeRequested => { self.ctx.enable_accesskit(); self.ctx.request_repaint(); }
+                    A::ActionRequested(req) => { if let Some(w) = self.win.as_mut() { w.egui_winit.on_accesskit_action_request(req); w.window.request_redraw(); } }
+                    A::AccessibilityDeactivated => self.ctx.disable_accesskit(),
+                }
             }
             UserEvent::Wake => { if let Some(w) = &self.win { w.window.request_redraw(); } }
             UserEvent::Status(s) => { if let Some(t) = &self.tray { t.set(&s); } if let Some(w) = &self.win { w.window.request_redraw(); } }

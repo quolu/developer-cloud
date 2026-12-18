@@ -31,5 +31,45 @@ pub enum Error {
     Unsafe { project: String, reason: String },
     #[error("{0}")]
     State(String),
+    #[error("{0}")]
+    Invalid(Problem),
+}
+
+/// A setting the user can fix; the desktop app turns each code into a localized sentence, so nothing parses English text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Problem { RootsRequired, RootIsHome, RootsOverlap, IdleZero, ZstdRange, ArchiveEmpty, ArchiveMissing, MountpointRequired, ShareUrlInvalid }
+
+impl Problem {
+    pub fn code(self) -> &'static str {
+        match self { Problem::RootsRequired => "roots_required", Problem::RootIsHome => "root_is_home", Problem::RootsOverlap => "roots_overlap", Problem::IdleZero => "idle_zero", Problem::ZstdRange => "zstd_range", Problem::ArchiveEmpty => "archive_empty", Problem::ArchiveMissing => "archive_missing", Problem::MountpointRequired => "mountpoint_required", Problem::ShareUrlInvalid => "share_url_invalid" }
+    }
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Problem::RootsRequired => "projects folder, archive folder and state folder are required",
+            Problem::RootIsHome => "the projects folder must not be a disk root or your home folder",
+            Problem::RootsOverlap => "the projects folder and the archive folder must be separate (neither inside the other)",
+            Problem::IdleZero => "the idle time must be above 0",
+            Problem::ZstdRange => "the compression level must be 1 to 22",
+            Problem::ArchiveEmpty => "the archive folder is empty",
+            Problem::ArchiveMissing => "the archive folder does not exist",
+            Problem::MountpointRequired => "a mount folder is required on macOS",
+            Problem::ShareUrlInvalid => "the network share address must look like smb://user@host/share",
+        })
+    }
+}
+
+impl Error {
+    /// The message without the "io:" / "remote unreachable:" style prefix.
+    pub fn detail(&self) -> String {
+        match self { Error::RemoteUnreachable(m) | Error::Config(m) | Error::State(m) | Error::Checksum(m) => m.clone(), Error::Unsafe { reason, .. } => reason.clone(), Error::Io(e) => e.to_string(), Error::Db(e) => e.to_string(), Error::Json(e) => e.to_string(), Error::Invalid(p) => p.to_string() }
+    }
+
+    /// Machine-readable kind for the UI and the control port.
+    pub fn code(&self) -> &'static str {
+        match self { Error::Io(_) => "io", Error::Db(_) => "db", Error::Json(_) => "json", Error::Config(_) => "config", Error::RemoteUnreachable(_) => "remote_unreachable", Error::Checksum(_) => "checksum", Error::Unsafe { .. } => "unsafe", Error::State(_) => "state", Error::Invalid(p) => p.code() }
+    }
 }
 pub type Result<T> = std::result::Result<T, Error>;

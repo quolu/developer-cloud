@@ -40,27 +40,30 @@ pub struct Response {
     pub error: Option<String>,
     /// Machine-readable failure kind, e.g. "evicted_projects_exist".
     pub code: Option<String>,
+    /// The error without its English prefix, for the app to show next to a localized sentence.
+    #[serde(default)]
+    pub detail: Option<String>,
     pub data: Option<serde_json::Value>,
 }
 
 impl Response {
-    fn ok<T: Serialize>(d: T) -> Self { Self { ok: true, error: None, code: None, data: serde_json::to_value(d).ok() } }
-    fn err(code: &str, m: impl ToString) -> Self { Self { ok: false, error: Some(m.to_string()), code: Some(code.into()), data: None } }
-    fn from<T: Serialize>(r: Result<T>) -> Self { match r { Ok(v) => Self::ok(v), Err(e) => Self::err("error", e) } }
+    fn ok<T: Serialize>(d: T) -> Self { Self { ok: true, error: None, code: None, detail: None, data: serde_json::to_value(d).ok() } }
+    fn err(code: &str, m: impl ToString) -> Self { let m = m.to_string(); Self { ok: false, detail: Some(m.clone()), error: Some(m), code: Some(code.into()), data: None } }
+    fn from<T: Serialize>(r: Result<T>) -> Self { match r { Ok(v) => Self::ok(v), Err(e) => { let mut r = Self::err(e.code(), &e); r.detail = Some(e.detail()); r } } }
 }
 
 type AutostartFn = Box<dyn Fn(bool) -> Result<()> + Send + Sync>;
 
 /// Mounts the share if the config says how and it is not there, then writes/reads back/deletes a probe file. Needs no running engine (the setup wizard calls it).
 pub fn probe(cfg: &Config) -> Result<()> {
-    let bad = |m: &str| Err(crate::Error::Config(m.into()));
-    if cfg.remote_root.as_os_str().is_empty() { return bad("archive folder is empty"); }
+    let bad = |p: crate::Problem| Err(crate::Error::Invalid(p));
+    if cfg.remote_root.as_os_str().is_empty() { return bad(crate::Problem::ArchiveEmpty); }
     let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if !cfg.developer_root.as_os_str().is_empty() {
         let (d, r) = (canon(&cfg.developer_root), canon(&cfg.remote_root));
-        if d.starts_with(&r) || r.starts_with(&d) { return bad("projects folder and archive folder must be separate folders (neither inside the other)"); }
+        if d.starts_with(&r) || r.starts_with(&d) { return bad(crate::Problem::RootsOverlap); }
     }
-    if cfg.mount.is_none() && !cfg.remote_root.is_dir() { return bad("archive folder does not exist"); }
+    if cfg.mount.is_none() && !cfg.remote_root.is_dir() { return bad(crate::Problem::ArchiveMissing); }
     if !cfg.remote_root.is_dir() { if let Some(m) = &cfg.mount { crate::mount::ensure(m)?; } }
     Core::test_remote(&cfg.remote_root)
 }
@@ -113,7 +116,15 @@ impl Engine {
             Request::GetSnapshot => Response::from::<Snapshot>(c.snapshot()),
             Request::SubscribeEvents => Response::err("stream", "SubscribeEvents is a stream: use the connection API"),
             Request::Pin { project } => Response::from(c.pin(&project)),
-            Request::Unpin { project } => Response::from(c.unpin(&project)),
+            Request::Unpin { project } => {
+                // a pin that lives in config.toml is removed there (hot reload), or the button would appear to do nothing
+                let cfg = self.current_config();
+                if cfg.pins.contains(&project) {
+                    let _ = c.unpin(&project);
+                    return self.handle(Request::SaveConfig { config: Config { pins: cfg.pins.iter().filter(|p| **p != project).cloned().collect(), ..cfg } });
+                }
+                Response::from(c.unpin(&project))
+            }
             Request::EvictNow { project } => Response::from(c.evict_at(&project, u64::MAX / 2)),
             Request::HydrateNow { project } => Response::from(c.hydrate(&project)),
             Request::SetPaused { paused } => Response::from(c.set_paused(paused)),

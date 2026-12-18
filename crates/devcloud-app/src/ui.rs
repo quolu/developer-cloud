@@ -1,9 +1,11 @@
 //! The whole UI as plain egui code over a `Backend`, so it renders the same in the window, in tests and in screenshots.
 use crate::i18n::{self, t, tf};
+use crate::share::{self, Os};
 use crate::theme;
 use devcloud_core::config::Config;
 use devcloud_core::control::Request;
 use devcloud_core::core::{DaemonState, Snapshot};
+use devcloud_core::events::{Event, LogEntry};
 use std::path::{Path, PathBuf};
 
 /// Result of an async backend job; `label` says which job (probe, setup, save, evict:<project>, ...).
@@ -14,7 +16,9 @@ pub trait Backend {
     fn configured(&self) -> bool;
     fn snapshot(&self) -> Option<Snapshot>;
     fn config(&self) -> Option<Config>;
-    fn logs(&self) -> Vec<String>;
+    fn logs(&self) -> Vec<LogEntry>;
+    /// (error code, detail) when the engine could not start from an existing config.
+    fn startup_error(&self) -> Option<(String, String)>;
     /// Runs on a worker thread; the answer comes back through take_notices().
     fn request(&self, label: &str, req: Request);
     fn probe(&self, cfg: Config);
@@ -70,17 +74,19 @@ pub struct UiState {
     restart_needed: bool,
     busy: std::collections::HashSet<String>,
     probe_result: Option<Result<(), String>>,
+    /// egui time until which "Copied" is shown next to the log's Copy button.
+    copied_until: f64,
 }
 
 #[derive(Clone)]
-struct SettingsDraft { cfg: Config, scanners: String, pins: String, idle_hours: u64, smb_pass: String, smb_server: String, smb_user: String, smb_share: String, autostart: bool }
+struct SettingsDraft { cfg: Config, scanners: String, pins: String, idle_hours: u64, smb_pass: String, smb_server: String, smb_user: String, smb_share: String, smb_mount: String, autostart: bool }
 
 impl UiState {
     /// The language picker lists every language by its own name, so its scripts need fonts while it is on screen.
     pub fn wants_all_scripts(&self, configured: bool) -> bool { if configured { self.tab == Tab::Settings } else { self.wiz.step == 0 } }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0 }
     }
 }
 
@@ -94,6 +100,35 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend) -> bool {
         for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); } }
     });
     match pick { Some(p) if p != pref => { be.set_language(&p); true } _ => false }
+}
+
+/// A localized sentence for an error code (see devcloud_core::Error::code); unknown codes keep their detail.
+fn localize(code: &str, detail: &str) -> String {
+    let d = [("detail", detail)];
+    match code {
+        "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
+        "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
+        "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"),
+        _ => tf("err.generic", &d),
+    }
+}
+
+fn localize_notice(n: &Notice) -> String { match &n.code { Some(c) if c != "error" || !n.message.is_empty() => localize(c, &n.message), _ => n.message.clone() } }
+
+fn state_word(s: &str) -> String {
+    match s { "LOCAL" => t("project.local"), "MIRRORING" => t("project.archiving"), "EVICTING" => t("project.moving"), "EVICTED" => t("project.on_archive"), "HYDRATING" => t("project.restoring"), other => other.to_string() }
+}
+
+/// One readable log line: local time, then the event in the current language.
+fn log_line(e: &LogEntry) -> String {
+    let what = match &e.event {
+        Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
+        Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
+        Event::ConfigUpdated | Event::StatsUpdated => t("log.config_updated"),
+        Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
+        Event::ShowDashboard => t("log.dashboard"),
+    };
+    format!("{}  {what}", crate::localtime::stamp(e.ts))
 }
 
 fn gib(b: u64) -> String { format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64) }
@@ -126,23 +161,23 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; } });
             }));
         }
-        if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, be) } }
+        if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
 }
 
 fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
     st.busy.remove(&n.label);
     match n.label.as_str() {
-        "probe" => { let r = if n.ok { Ok(()) } else { Err(n.message) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); }
-        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(n.message); } }
+        "probe" => { let r = if n.ok { Ok(()) } else { Err(localize_notice(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); }
+        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(localize_notice(&n)); } }
         "save" | "save_restore" => {
             if n.ok { st.root_switch = None; st.draft = None; st.restart_needed = n.message.contains("\"restart_required\":true"); st.banner = Some((true, if st.restart_needed { t("settings.saved_restart").into() } else { t("settings.saved").into() })); }
             else if n.code.as_deref() == Some("evicted_projects_exist") {
                 let count = n.message.parse::<usize>().unwrap_or(0);
                 if let Some(d) = st.draft.as_ref() { st.root_switch = Some((count, d.cfg.clone())); }
-            } else { st.banner = Some((false, n.message)); }
+            } else { st.banner = Some((false, localize_notice(&n))); }
         }
-        _ => { if !n.ok { st.banner = Some((false, n.message)); } }
+        _ => { if !n.ok { st.banner = Some((false, localize_notice(&n))); } }
     }
     let _ = be;
 }
@@ -168,7 +203,7 @@ fn field(ui: &mut egui::Ui, label: String, value: &mut String, password: bool) {
 fn wizard_dest(w: &Wizard) -> (bool, String, String, String, String, String) { (w.dest_smb, w.remote.clone(), w.smb_server.clone(), w.smb_share.clone(), w.smb_user.clone(), w.mount_point.clone()) }
 
 fn wizard_dest_filled(w: &Wizard) -> bool {
-    if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() } else { !w.remote.trim().is_empty() }
+    if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() && (Os::current() != Os::Mac || !w.mount_point.trim().is_empty()) } else { !w.remote.trim().is_empty() }
 }
 
 fn wizard_ready(st: &UiState) -> bool {
@@ -178,11 +213,10 @@ fn wizard_ready(st: &UiState) -> bool {
 /// Header (icon, title, language), 4-step progress bar and the pinned footer with Back / Next.
 fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     egui::Panel::top("wiz-head").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(24, 14))).show_inside(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add(theme::app_icon(ui.ctx(), 28.0));
-            ui.label(egui::RichText::new(t("wizard.title")).size(22.0).strong());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { language_picker(ui, be); ui.label(theme::secondary(t("settings.language"))); });
-        });
+        let head = |ui: &mut egui::Ui| { ui.add(theme::app_icon(ui.ctx(), 28.0)); ui.label(egui::RichText::new(t("wizard.title")).size(22.0).strong()); };
+        let lang = |ui: &mut egui::Ui| { ui.label(theme::secondary(t("settings.language"))); language_picker(ui, be); };
+        if ui.available_width() < 620.0 { ui.horizontal_wrapped(|ui| { head(ui); lang(ui); }); }
+        else { ui.horizontal(|ui| { head(ui); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { language_picker(ui, be); ui.label(theme::secondary(t("settings.language"))); }); }); }
         ui.horizontal(|ui| {
             let w = ((ui.available_width() - 150.0 - 3.0 * ui.spacing().item_spacing.x) / 4.0).max(20.0);
             for i in 0..4 {
@@ -245,14 +279,16 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     field(ui, t("common.user"), &mut st.wiz.smb_user, false);
                     field(ui, t("common.password"), &mut st.wiz.smb_pass, true);
                     #[cfg(target_os = "macos")]
-                    field(ui, t("wizard.mount_folder"), &mut st.wiz.mount_point, false);
+                    { if st.wiz.mount_point.is_empty() { st.wiz.mount_point = share::default_mount_point(); } folder_row(ui, be, &t("wizard.mount_folder"), &mut st.wiz.mount_point); }
                     ui.label(theme::secondary(t("wizard.password_note")));
                 }
                 if wizard_dest(&st.wiz) != before { st.wiz.probe = None; } // a result is only valid for the destination it tested
                 ui.horizontal(|ui| {
                     if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing && wizard_dest_filled(&st.wiz)).clicked() {
-                        st.wiz.probing = true; st.wiz.probe = None;
-                        be.probe(wizard_config(&st.wiz, be));
+                        st.wiz.probe = None;
+                        // the password goes to the OS secret store first (mounting reads it from there), never into config.toml
+                        let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
+                        match stored { Err(e) => st.wiz.probe = Some(Err(e)), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
                     }
                     if st.wiz.probing { ui.spinner(); ui.label(t("common.checking")); }
                     match &st.wiz.probe { Some(Ok(())) => { ui.colored_label(theme::GREEN, t("wizard.probe_ok")); } Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); } None => {} }
@@ -272,9 +308,9 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 
 fn wizard_config(w: &Wizard, _be: &dyn Backend) -> Config {
     let (remote_root, mount) = if w.dest_smb {
-        let url = format!("smb://{}@{}/{}", w.smb_user, w.smb_server, w.smb_share.trim_matches('/'));
-        let mp = (!w.mount_point.trim().is_empty()).then(|| PathBuf::from(w.mount_point.trim()));
-        (mp.clone().unwrap_or_else(|| PathBuf::from(format!("\\\\{}\\{}", w.smb_server, w.smb_share.trim_matches('/').replace('/', "\\")))), Some(devcloud_core::config::MountConfig { share_url: url, mountpoint: mp }))
+        let (share_name, _) = share::split_share(&w.smb_share);
+        let mp = (Os::current() == Os::Mac && !w.mount_point.trim().is_empty()).then(|| PathBuf::from(w.mount_point.trim()));
+        (share::remote_root(Os::current(), &w.smb_server, &w.smb_share, &w.smb_user, &w.mount_point, &share::runtime_dir()), Some(devcloud_core::config::MountConfig { share_url: share::share_url(&w.smb_user, &w.smb_server, &share_name), mountpoint: mp }))
     } else { (PathBuf::from(w.remote.trim()), None) };
     Config { developer_root: PathBuf::from(w.root.trim()), remote_root, state_dir: PathBuf::new(), idle_secs: w.idle_hours.max(1) * 3600, zstd_level: w.zstd, mount, scanner_images: vec![], pins: vec![], language: i18n::preference() }
 }
@@ -302,46 +338,54 @@ pub fn auto_protected(root: &Path) -> Vec<String> {
 
 fn main_header(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     egui::Panel::top("head").frame(egui::Frame::new().fill(theme::PANEL).stroke(egui::Stroke::new(1.0_f32, theme::CARD_BORDER)).inner_margin(egui::Margin::symmetric(24, 12))).show_inside(ui, |ui| {
-        ui.horizontal(|ui| {
+        let narrow = ui.available_width() < 760.0;
+        let head = |ui: &mut egui::Ui, st: &mut UiState| {
             ui.add(theme::app_icon(ui.ctx(), 24.0));
             ui.label(egui::RichText::new(t("app.name")).size(20.0).strong());
-            ui.add_space(12.0);
+            if !narrow { ui.add_space(12.0); }
             for (tab, key) in [(Tab::Dashboard, "tab.dashboard"), (Tab::Settings, "tab.settings"), (Tab::Logs, "tab.logs")] {
                 let on = st.tab == tab;
                 let clicked = if on { theme::primary(ui, &t(key), egui::vec2(110.0, 36.0), true).clicked() } else { theme::button(ui, &t(key), egui::vec2(110.0, 36.0), true).clicked() };
                 if clicked { st.tab = tab; }
             }
+        };
+        let pill = |ui: &mut egui::Ui| {
             if let Some(s) = be.snapshot() {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let (txt, col) = match s.state { DaemonState::Online => (t("status.online_line"), theme::GREEN), DaemonState::Offline => (format!("● {}", t("status.offline")), theme::RED), DaemonState::Paused => (format!("● {}", t("status.paused")), theme::AMBER) };
-                    theme::badge(ui, &txt, col);
-                });
+                let (txt, col) = match s.state { DaemonState::Online => (t("status.online_line"), theme::GREEN), DaemonState::Offline => (format!("● {}", t("status.offline")), theme::RED), DaemonState::Paused => (format!("● {}", t("status.paused")), theme::AMBER) };
+                theme::badge(ui, &txt, col);
             }
-        });
+        };
+        if narrow { ui.horizontal_wrapped(|ui| { head(ui, st); pill(ui); }); }
+        else { ui.horizontal(|ui| { head(ui, st); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| pill(ui)); }); }
     });
 }
 
 fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    let Some(s) = be.snapshot() else { ui.horizontal(|ui| { ui.spinner(); ui.label(t("common.starting")); }); return };
+    let Some(s) = be.snapshot() else {
+        match be.startup_error() {
+            Some((code, detail)) => { theme::card(ui, |ui| { ui.colored_label(theme::RED, tf("app.start_failed", &[("error", &localize(&code, &detail))])); }); }
+            None => { ui.horizontal(|ui| { ui.spinner(); ui.label(t("common.starting")); }); }
+        }
+        return;
+    };
     theme::card(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(tf("dashboard.freed", &[("size", &gib(s.freed_bytes))])).size(26.0).strong());
-                ui.label(theme::secondary(tf("dashboard.in_archive", &[("size", &gib(s.remote_bytes))])));
-            });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (key, want) = if s.paused { ("dashboard.resume", false) } else { ("dashboard.pause", true) };
-                if theme::button(ui, &t(key), egui::vec2(140.0, 40.0), true).clicked() { be.request("pause", Request::SetPaused { paused: want }); }
-            });
-        });
+        let text = |ui: &mut egui::Ui| {
+            ui.label(egui::RichText::new(tf("dashboard.freed", &[("size", &gib(s.freed_bytes))])).size(26.0).strong());
+            ui.label(theme::secondary(tf("dashboard.in_archive", &[("size", &gib(s.remote_bytes))])));
+        };
+        let (key, want) = if s.paused { ("dashboard.resume", false) } else { ("dashboard.pause", true) };
+        let pause = |ui: &mut egui::Ui| { if theme::button(ui, &t(key), egui::vec2(140.0, 40.0), true).clicked() { be.request("pause", Request::SetPaused { paused: want }); } };
+        if ui.available_width() < 620.0 { ui.vertical(|ui| { text(ui); pause(ui); }); }
+        else { ui.horizontal(|ui| { ui.vertical(|ui| text(ui)); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| pause(ui)); }); }
         match s.state {
             DaemonState::Offline => { ui.colored_label(theme::RED, t("status.offline_line").trim_start_matches("● ")); }
             DaemonState::Paused => { ui.colored_label(theme::AMBER, t("status.paused_line").trim_start_matches("● ")); }
             DaemonState::Online => {}
         }
     });
-    ui.horizontal(|ui| {
-        ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(200.0).margin(egui::Margin::symmetric(8, 6)));
+    ui.horizontal_wrapped(|ui| {
+        let w = 200.0_f32.min((ui.available_width() - 80.0).max(100.0));
+        ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(w).margin(egui::Margin::symmetric(8, 6)));
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
         ui.selectable_value(&mut st.sort, Sort::Name, t("dashboard.sort_name")); ui.selectable_value(&mut st.sort, Sort::State, t("dashboard.sort_state")); ui.selectable_value(&mut st.sort, Sort::Recent, t("dashboard.sort_recent"));
@@ -353,30 +397,43 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| theme::card(ui, |ui| {
         if rows.is_empty() { ui.label(theme::secondary(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") })); }
         ui.spacing_mut().button_padding = egui::vec2(9.0, 6.0);
-        egui::Grid::new("projects").num_columns(4).striped(true).spacing([12.0, 10.0]).show(ui, |ui| {
+        let wide = ui.available_width() >= 760.0; // narrower (small window, 200% zoom): each project becomes a wrapping block, nothing clips
+        let grid_rows = |ui: &mut egui::Ui| {
             for p in rows {
                 let working = matches!(p.state.as_str(), "MIRRORING" | "EVICTING" | "HYDRATING") || st.busy.contains(&format!("evict:{}", p.name)) || st.busy.contains(&format!("restore:{}", p.name));
-                ui.label(egui::RichText::new(&p.name).strong());
                 let (word, col) = match p.state.as_str() { "EVICTED" => (t("project.on_archive"), theme::SKY), "LOCAL" if p.pinned => (t("project.pinned"), theme::VIOLET), "LOCAL" => (t("project.local"), theme::GREEN), _ => (match p.state.as_str() { "MIRRORING" => t("project.archiving"), "EVICTING" => t("project.moving"), _ => t("project.restoring") }, theme::AMBER) };
-                ui.horizontal(|ui| { theme::badge(ui, &word, col); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { ui.spinner(); } });
-                ui.label(theme::secondary(ago(now, p.last_active)));
-                ui.horizontal(|ui| {
-                    if p.pinned { if ui.button(t("project.unpin")).clicked() { be.request("pin", Request::Unpin { project: p.name.clone() }); } } else if ui.button(t("project.pin")).clicked() { be.request("pin", Request::Pin { project: p.name.clone() }); }
-                    if ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict"))).clicked() { st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
-                    if ui.add_enabled(p.state == "EVICTED" && !working, egui::Button::new(t("project.restore"))).clicked() { st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
-                    if let Some(r) = &root { if ui.add_enabled(p.state != "EVICTED", egui::Button::new(t("project.open"))).clicked() { be.open_folder(&r.join(&p.name)); } }
-                });
-                ui.end_row();
+                let head = |ui: &mut egui::Ui| { ui.label(egui::RichText::new(&p.name).strong()); };
+                let badge = |ui: &mut egui::Ui| { theme::badge(ui, &word, col); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { ui.spinner(); } };
+                if wide {
+                    head(ui); ui.horizontal(badge); ui.label(theme::secondary(ago(now, p.last_active)));
+                    ui.horizontal(|ui| project_buttons(ui, st, be, p, working, &root));
+                    ui.end_row();
+                } else {
+                    ui.horizontal_wrapped(|ui| { head(ui); badge(ui); ui.label(theme::secondary(ago(now, p.last_active))); });
+                    ui.horizontal_wrapped(|ui| project_buttons(ui, st, be, p, working, &root));
+                    ui.separator();
+                }
             }
-        });
+        };
+        if wide { egui::Grid::new("projects").num_columns(4).striped(true).spacing([12.0, 10.0]).show(ui, |ui| grid_rows(ui)); } else { grid_rows(ui); }
     }));
+}
+
+fn project_buttons(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend, p: &devcloud_core::core::ProjectInfo, working: bool, root: &Option<PathBuf>) {
+    if p.pinned { if ui.button(t("project.unpin")).clicked() { be.request("pin", Request::Unpin { project: p.name.clone() }); } } else if ui.button(t("project.pin")).clicked() { be.request("pin", Request::Pin { project: p.name.clone() }); }
+    if ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict"))).clicked() { st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
+    if ui.add_enabled(p.state == "EVICTED" && !working, egui::Button::new(t("project.restore"))).clicked() { st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
+    if let Some(r) = root { if ui.add_enabled(p.state != "EVICTED", egui::Button::new(t("project.open"))).clicked() { be.open_folder(&r.join(&p.name)); } }
 }
 
 fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if st.draft.is_none() {
         let Some(cfg) = be.config() else { ui.label(t("common.loading")); return };
         let (srv, usr, share) = cfg.mount.as_ref().map(|m| parse_smb(&m.share_url)).unwrap_or_default();
-        st.draft = Some(SettingsDraft { scanners: cfg.scanner_images.join(", "), pins: cfg.pins.join(", "), idle_hours: (cfg.idle_secs / 3600).max(1), smb_pass: String::new(), smb_server: srv, smb_user: usr, smb_share: share, autostart: be.autostart_enabled(), cfg });
+        let mount = cfg.mount.as_ref().and_then(|m| m.mountpoint.as_ref()).map(|p| p.display().to_string()).unwrap_or_else(share::default_mount_point);
+        let sub = if srv.is_empty() { String::new() } else { share::sub_of(Os::current(), &srv, &share, &usr, &mount, &share::runtime_dir(), &cfg.remote_root) };
+        let share = if sub.is_empty() { share } else { format!("{share}/{sub}") };
+        st.draft = Some(SettingsDraft { scanners: cfg.scanner_images.join(", "), pins: cfg.pins.join(", "), idle_hours: (cfg.idle_secs / 3600).max(1), smb_pass: String::new(), smb_server: srv, smb_user: usr, smb_share: share, smb_mount: mount, autostart: be.autostart_enabled(), cfg });
     }
     let mut d = st.draft.clone().unwrap();
     let body_h = (ui.available_height() - 64.0).max(100.0);
@@ -385,16 +442,20 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             ui.label(theme::title(t("settings.folders")));
             let mut root = d.cfg.developer_root.display().to_string();
             folder_row(ui, be, &t("common.projects_folder"), &mut root); d.cfg.developer_root = PathBuf::from(root);
-            let mut rem = d.cfg.remote_root.display().to_string();
-            folder_row(ui, be, &t("common.archive_folder"), &mut rem); d.cfg.remote_root = PathBuf::from(rem);
+            if d.smb_server.trim().is_empty() {
+                let mut rem = d.cfg.remote_root.display().to_string();
+                folder_row(ui, be, &t("common.archive_folder"), &mut rem); d.cfg.remote_root = PathBuf::from(rem);
+            }
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("common.rules")));
             ui.horizontal(|ui| { ui.label(t("settings.idle_after")); ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
             ui.horizontal(|ui| { ui.label(t("settings.compression")); ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19)); });
             field(ui, t("settings.pins"), &mut d.pins, false);
-            field(ui, t("settings.scanners"), &mut d.scanners, false);
-            ui.label(theme::secondary(t("settings.scanners_note")));
+            #[cfg(not(target_os = "macos"))]
+            { field(ui, t("settings.scanners"), &mut d.scanners, false); ui.label(theme::secondary(t("settings.scanners_note"))); }
+            #[cfg(target_os = "macos")]
+            ui.label(theme::secondary(t("settings.mac_scanners_note")));
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.share")));
@@ -403,6 +464,8 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             field(ui, t("common.share"), &mut d.smb_share, false);
             field(ui, t("common.user"), &mut d.smb_user, false);
             field(ui, t("settings.new_password"), &mut d.smb_pass, true);
+            #[cfg(target_os = "macos")]
+            folder_row(ui, be, &t("wizard.mount_folder"), &mut d.smb_mount);
             if !d.smb_server.is_empty() && !d.smb_user.is_empty() {
                 let has = be.has_smb_password(&d.smb_server, &d.smb_user);
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
@@ -412,7 +475,12 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 });
             }
             ui.horizontal(|ui| {
-                if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() { st.busy.insert("probe".into()); st.probe_result = None; apply_draft(&mut d); be.probe(d.cfg.clone()); }
+                if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() {
+                    st.probe_result = None;
+                    apply_draft(&mut d);
+                    let stored = if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() { be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) } else { Ok(()) };
+                    match stored { Err(e) => st.probe_result = Some(Err(e)), Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
+                }
                 if st.busy.contains("probe") { ui.spinner(); }
                 match &st.probe_result { Some(Ok(())) => { ui.colored_label(theme::GREEN, t("common.connected")); } Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); } None => {} }
             });
@@ -421,6 +489,12 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             ui.label(theme::title(t("settings.system")));
             if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, e)); d.autostart = be.autostart_enabled(); } }
             ui.horizontal(|ui| { ui.label(t("settings.language")); if language_picker(ui, be) { d.cfg.language = i18n::preference(); } });
+        });
+        theme::card(ui, |ui| {
+            ui.label(theme::title(t("settings.about")));
+            ui.label(tf("settings.version", &[("version", env!("CARGO_PKG_VERSION"))]));
+            ui.label(t("settings.license"));
+            ui.hyperlink_to("github.com/quolu/developer-cloud", "https://github.com/quolu/developer-cloud");
         });
         if let Some((n, cfg)) = st.root_switch.clone() {
             theme::card(ui, |ui| {
@@ -437,9 +511,15 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     ui.horizontal(|ui| {
         if theme::primary(ui, &t("settings.save"), egui::vec2(130.0, 44.0), !st.busy.contains("save")).clicked() {
             apply_draft(&mut d);
+            let mut ok = true;
+            if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() {
+                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(e) => { st.banner = Some((false, e)); ok = false; } }
+            }
+            if ok {
             if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
             st.busy.insert("save".into());
             be.request("save", Request::SaveConfig { config: d.cfg.clone() });
+            }
         }
         if theme::button(ui, &t("settings.discard"), egui::vec2(110.0, 44.0), true).clicked() { st.draft = None; }
         if st.busy.contains("save") || st.busy.contains("save_restore") { ui.spinner(); }
@@ -448,22 +528,29 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if st.draft.is_some() { st.draft = Some(d); }
 }
 
+/// Rebuilds everything the share fields decide (address, mount folder, where the archive folder shows up) from the draft.
 fn apply_draft(d: &mut SettingsDraft) {
     d.cfg.idle_secs = d.idle_hours.max(1) * 3600;
     d.cfg.pins = split_list(&d.pins);
     d.cfg.scanner_images = split_list(&d.scanners);
-    if d.smb_server.is_empty() { d.cfg.mount = None; } else {
-        let old = d.cfg.mount.take();
-        d.cfg.mount = Some(devcloud_core::config::MountConfig { share_url: format!("smb://{}@{}/{}", d.smb_user, d.smb_server, d.smb_share.trim_matches('/')), mountpoint: old.and_then(|m| m.mountpoint) });
+    if d.smb_server.trim().is_empty() { d.cfg.mount = None; } else {
+        let (share_name, _) = share::split_share(&d.smb_share);
+        let mp = (Os::current() == Os::Mac && !d.smb_mount.trim().is_empty()).then(|| PathBuf::from(d.smb_mount.trim()));
+        d.cfg.remote_root = share::remote_root(Os::current(), &d.smb_server, &d.smb_share, &d.smb_user, &d.smb_mount, &share::runtime_dir());
+        d.cfg.mount = Some(devcloud_core::config::MountConfig { share_url: share::share_url(&d.smb_user, &d.smb_server, &share_name), mountpoint: mp });
     }
 }
 
-fn logs(ui: &mut egui::Ui, be: &dyn Backend) {
-    let lines = be.logs();
+fn logs(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
+    let lines: Vec<String> = be.logs().iter().map(log_line).collect();
+    let now = ui.input(|i| i.time);
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(theme::title(t("logs.header")));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if theme::button(ui, &t("common.copy"), egui::vec2(90.0, 36.0), true).clicked() { ui.ctx().copy_text(lines.join("\n")); } });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::button(ui, &t("common.copy"), egui::vec2(90.0, 36.0), true).clicked() { ui.ctx().copy_text(lines.join("\n")); st.copied_until = now + 2.5; }
+                if now < st.copied_until { ui.colored_label(theme::GREEN, t("common.copied")); ui.ctx().request_repaint_after(std::time::Duration::from_millis(300)); }
+            });
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| { for l in &lines { ui.label(egui::RichText::new(l).monospace().color(theme::TEXT2)); } });
     });
@@ -482,7 +569,8 @@ mod tests {
         fn configured(&self) -> bool { self.configured }
         fn snapshot(&self) -> Option<Snapshot> { self.snap.clone() }
         fn config(&self) -> Option<Config> { self.cfg.clone() }
-        fn logs(&self) -> Vec<String> { vec!["1797575470 {\"type\":\"ProjectStateChanged\",\"project\":\"alpha\",\"state\":\"EVICTED\"}".into()] }
+        fn logs(&self) -> Vec<LogEntry> { vec![LogEntry { ts: 1_797_575_470, event: Event::ProjectStateChanged { project: "alpha".into(), state: "EVICTED".into() } }] }
+        fn startup_error(&self) -> Option<(String, String)> { None }
         fn request(&self, label: &str, req: Request) { self.sent.borrow_mut().push(format!("{label}:{req:?}")); }
         fn probe(&self, _c: Config) { self.sent.borrow_mut().push("probe".into()); }
         fn finish_setup(&self, _c: Config, _p: Option<String>) { self.sent.borrow_mut().push("setup".into()); }
@@ -551,6 +639,18 @@ mod tests {
     }
 
     #[test]
+    fn narrow_windows_render_every_screen() {
+        let be = dash();
+        let mut st = UiState::new();
+        for (w, h) in [(440, 310), (720, 450)] {
+            for tab in [Tab::Dashboard, Tab::Settings, Tab::Logs] { st.tab = tab; assert!(render(&mut st, &be, w, h, &format!("narrow_{w}")) > 6); }
+            let wiz = Fake { configured: false, ..Default::default() };
+            let mut ws = UiState::new();
+            assert!(render(&mut ws, &wiz, w, h, &format!("narrow_wiz_{w}")) > 6);
+        }
+    }
+
+    #[test]
     fn offline_and_paused_banners_render() {
         let mut be = dash();
         be.snap.as_mut().unwrap().state = DaemonState::Paused; be.snap.as_mut().unwrap().paused = true;
@@ -576,7 +676,7 @@ mod tests {
     fn absorb_maps_notices_to_state() {
         let be = Fake::default();
         let mut st = UiState::new();
-        st.draft = Some(SettingsDraft { cfg: dash().cfg.unwrap(), scanners: String::new(), pins: String::new(), idle_hours: 24, smb_pass: String::new(), smb_server: String::new(), smb_user: String::new(), smb_share: String::new(), autostart: false });
+        st.draft = Some(SettingsDraft { cfg: dash().cfg.unwrap(), scanners: String::new(), pins: String::new(), idle_hours: 24, smb_pass: String::new(), smb_server: String::new(), smb_user: String::new(), smb_share: String::new(), smb_mount: String::new(), autostart: false });
         absorb(&mut st, &be, Notice { label: "save".into(), ok: false, code: Some("evicted_projects_exist".into()), message: "3".into() });
         assert_eq!(st.root_switch.as_ref().map(|r| r.0), Some(3));
         absorb(&mut st, &be, Notice { label: "save_restore".into(), ok: true, code: None, message: "{\"restart_required\":true}".into() });

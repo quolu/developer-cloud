@@ -41,7 +41,7 @@ pub fn run_cycles(engine: &Engine) -> Result<()> {
     loop {
         let hot = core.hot();
         if let Some(m) = &hot.mount { if !hot.remote_root.is_dir() { if let Err(e) = devcloud_core::mount::ensure(m) { eprintln!("mount: {e}"); } } }
-        for (n, e) in core.cycle()? { eprintln!("{n}: {e}"); core.events.emit(Event::Error { project: n, message: e.to_string() }); }
+        for (n, e) in core.cycle()? { eprintln!("{n}: {e}"); core.events.emit(Event::Error { project: n, message: e.to_string(), code: e.code().into() }); }
         if engine.wait_shutdown(Duration::from_secs(60)) { return Ok(()); }
     }
 }
