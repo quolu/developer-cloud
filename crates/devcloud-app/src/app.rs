@@ -87,6 +87,7 @@ impl AppBackend {
 
 fn status(sh: &Shared) -> TrayStatus {
     match &*sh.snap.lock().unwrap() {
+        None if sh.configured.load(Ordering::Relaxed) && sh.startup_error.lock().unwrap().is_some() => TrayStatus { icon: IconState::Offline, title: t("tray.start_failed"), lines: vec![], paused: false },
         None if sh.configured.load(Ordering::Relaxed) => TrayStatus { icon: IconState::Setup, title: t("tray.starting"), lines: vec![], paused: false },
         None => TrayStatus { icon: IconState::Setup, title: t("tray.setup_needed"), lines: vec![], paused: false },
         Some(s) => {
@@ -140,7 +141,13 @@ impl Backend for AppBackend {
             return;
         };
         let (label, sh) = (label.to_string(), self.sh.clone());
-        std::thread::spawn(move || { let n = notice(&label, e.handle(req)); sh.push(n); });
+        // a failed manual action is a log line too, like the failures of the 60 s cycle
+        let project = match &req { Request::EvictNow { project } | Request::HydrateNow { project } | Request::Pin { project } | Request::Unpin { project } => project.clone(), _ => String::new() };
+        std::thread::spawn(move || {
+            let r = e.handle(req);
+            if !r.ok && !project.is_empty() { e.core.events.emit(Event::Error { project, message: r.detail.clone().or(r.error.clone()).unwrap_or_default(), code: r.code.clone().unwrap_or_else(|| "error".into()) }); }
+            let n = notice(&label, r); sh.push(n);
+        });
     }
 
     fn probe(&self, cfg: Config) {

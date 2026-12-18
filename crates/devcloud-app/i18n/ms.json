@@ -142,5 +142,13 @@
  "settings.about": "Perihal",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Lesen MIT",
- "settings.mac_scanners_note": "Pada macOS, carian oleh Finder dan Spotlight ditapis secara automatik. macOS tidak membenarkan aplikasi mengetahui program mana yang sedang melihat folder, jadi senarai program latar belakang untuk diabaikan tidak tersedia di sini."
+ "settings.mac_scanners_note": "Pada macOS, carian oleh Finder dan Spotlight ditapis secara automatik. macOS tidak membenarkan aplikasi mengetahui program mana yang sedang melihat folder, jadi senarai program latar belakang untuk diabaikan tidak tersedia di sini.",
+ "err.secret_store": "Menyimpan kata laluan memerlukan stor rahsia sistem anda (Keychain pada macOS, Credential Manager pada Windows, Secret Service seperti GNOME Keyring atau KWallet pada Linux). Mulakan atau pasang satu, kemudian cuba lagi.",
+ "err.fuse_missing": "Memindahkan folder pada Linux memerlukan fuse3. Pasang fuse3 dan pastikan /dev/fuse tersedia, kemudian cuba lagi.",
+ "err.state": "Aplikasi berada dalam keadaan yang tidak dijangka: {detail}",
+ "err.config": "Tetapan tidak dapat digunakan: {detail}",
+ "err.db": "Pangkalan data aplikasi melaporkan masalah: {detail}",
+ "err.json": "Fail data tidak dapat dibaca: {detail}",
+ "wizard.test_first": "Butang Seterusnya diaktifkan selepas ujian sambungan berjaya.",
+ "tray.start_failed": "Tidak dapat dimulakan: buka Developer Cloud untuk butiran"
 }

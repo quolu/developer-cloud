@@ -142,5 +142,13 @@
  "settings.about": "ਬਾਰੇ",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT ਲਾਇਸੰਸ",
- "settings.mac_scanners_note": "macOS ਉੱਤੇ Finder ਅਤੇ Spotlight ਦੀਆਂ ਖੋਜਾਂ ਆਪਣੇ-ਆਪ ਬਾਹਰ ਰੱਖੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਫੋਲਡਰ ਕਿਹੜਾ ਪ੍ਰੋਗਰਾਮ ਦੇਖ ਰਿਹਾ ਹੈ, ਇਹ macOS ਐਪਾਂ ਨੂੰ ਦੱਸਣ ਨਹੀਂ ਦਿੰਦਾ, ਇਸ ਲਈ ਅਣਡਿੱਠ ਕਰਨ ਵਾਲੇ ਬੈਕਗ੍ਰਾਊਂਡ ਪ੍ਰੋਗਰਾਮਾਂ ਦੀ ਸੂਚੀ ਇੱਥੇ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।"
+ "settings.mac_scanners_note": "macOS ਉੱਤੇ Finder ਅਤੇ Spotlight ਦੀਆਂ ਖੋਜਾਂ ਆਪਣੇ-ਆਪ ਬਾਹਰ ਰੱਖੀਆਂ ਜਾਂਦੀਆਂ ਹਨ। ਫੋਲਡਰ ਕਿਹੜਾ ਪ੍ਰੋਗਰਾਮ ਦੇਖ ਰਿਹਾ ਹੈ, ਇਹ macOS ਐਪਾਂ ਨੂੰ ਦੱਸਣ ਨਹੀਂ ਦਿੰਦਾ, ਇਸ ਲਈ ਅਣਡਿੱਠ ਕਰਨ ਵਾਲੇ ਬੈਕਗ੍ਰਾਊਂਡ ਪ੍ਰੋਗਰਾਮਾਂ ਦੀ ਸੂਚੀ ਇੱਥੇ ਉਪਲਬਧ ਨਹੀਂ ਹੈ।",
+ "err.secret_store": "ਪਾਸਵਰਡ ਸੰਭਾਲਣ ਲਈ ਤੁਹਾਡੇ ਸਿਸਟਮ ਦਾ ਸੀਕਰੇਟ ਸਟੋਰ ਚਾਹੀਦਾ ਹੈ (macOS ਵਿੱਚ Keychain, Windows ਵਿੱਚ Credential Manager, Linux ਵਿੱਚ GNOME Keyring ਜਾਂ KWallet ਵਰਗੀ Secret Service)। ਇੱਕ ਚਾਲੂ ਕਰੋ ਜਾਂ ਇੰਸਟਾਲ ਕਰੋ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+ "err.fuse_missing": "Linux ਵਿੱਚ ਫੋਲਡਰ ਭੇਜਣ ਲਈ fuse3 ਚਾਹੀਦਾ ਹੈ। fuse3 ਇੰਸਟਾਲ ਕਰੋ ਅਤੇ ਯਕੀਨੀ ਬਣਾਓ ਕਿ /dev/fuse ਉਪਲਬਧ ਹੈ, ਫਿਰ ਦੁਬਾਰਾ ਕੋਸ਼ਿਸ਼ ਕਰੋ।",
+ "err.state": "ਐਪ ਅਣਕਿਆਸੀ ਹਾਲਤ ਵਿੱਚ ਹੈ: {detail}",
+ "err.config": "ਸੈਟਿੰਗਾਂ ਵਰਤੀਆਂ ਨਹੀਂ ਜਾ ਸਕੀਆਂ: {detail}",
+ "err.db": "ਐਪ ਦੇ ਡੇਟਾਬੇਸ ਨੇ ਸਮੱਸਿਆ ਦੱਸੀ: {detail}",
+ "err.json": "ਇੱਕ ਡੇਟਾ ਫਾਈਲ ਪੜ੍ਹੀ ਨਹੀਂ ਜਾ ਸਕੀ: {detail}",
+ "wizard.test_first": "ਕਨੈਕਸ਼ਨ ਟੈਸਟ ਸਫ਼ਲ ਹੋਣ 'ਤੇ “ਅੱਗੇ” ਚਾਲੂ ਹੋ ਜਾਵੇਗਾ।",
+ "tray.start_failed": "ਸ਼ੁਰੂ ਨਹੀਂ ਹੋ ਸਕਿਆ: ਵੇਰਵਿਆਂ ਲਈ Developer Cloud ਖੋਲ੍ਹੋ"
 }

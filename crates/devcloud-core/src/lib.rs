@@ -37,11 +37,11 @@ pub enum Error {
 
 /// A setting the user can fix; the desktop app turns each code into a localized sentence, so nothing parses English text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Problem { RootsRequired, RootIsHome, RootsOverlap, IdleZero, ZstdRange, ArchiveEmpty, ArchiveMissing, MountpointRequired, ShareUrlInvalid }
+pub enum Problem { RootsRequired, RootIsHome, RootsOverlap, IdleZero, ZstdRange, ArchiveEmpty, ArchiveMissing, MountpointRequired, ShareUrlInvalid, FuseMissing }
 
 impl Problem {
     pub fn code(self) -> &'static str {
-        match self { Problem::RootsRequired => "roots_required", Problem::RootIsHome => "root_is_home", Problem::RootsOverlap => "roots_overlap", Problem::IdleZero => "idle_zero", Problem::ZstdRange => "zstd_range", Problem::ArchiveEmpty => "archive_empty", Problem::ArchiveMissing => "archive_missing", Problem::MountpointRequired => "mountpoint_required", Problem::ShareUrlInvalid => "share_url_invalid" }
+        match self { Problem::RootsRequired => "roots_required", Problem::RootIsHome => "root_is_home", Problem::RootsOverlap => "roots_overlap", Problem::IdleZero => "idle_zero", Problem::ZstdRange => "zstd_range", Problem::ArchiveEmpty => "archive_empty", Problem::ArchiveMissing => "archive_missing", Problem::MountpointRequired => "mountpoint_required", Problem::ShareUrlInvalid => "share_url_invalid", Problem::FuseMissing => "fuse_missing" }
     }
 }
 
@@ -57,6 +57,7 @@ impl std::fmt::Display for Problem {
             Problem::ArchiveMissing => "the archive folder does not exist",
             Problem::MountpointRequired => "a mount folder is required on macOS",
             Problem::ShareUrlInvalid => "the network share address must look like smb://user@host/share",
+            Problem::FuseMissing => "fuse3 is needed to move folders on Linux",
         })
     }
 }

@@ -65,7 +65,7 @@ impl OsTransparentGate for LinuxGate {
         // mount2 blocks for the life of the mount; it returns after the lazy detach once handles drain.
         std::thread::spawn(move || { if let Err(e) = fuser::mount2(fs, &d, &[MountOption::FSName("devcloud".into()), MountOption::DefaultPermissions]) { trace(format!("mount2 {}: {e}", d.display())); } });
         for _ in 0..100 { if self.is_stub(dir) { return Ok(()); } std::thread::sleep(Duration::from_millis(50)); }
-        Err(Error::State(format!("FUSE mount over {} did not appear", dir.display())))
+        Err(Error::Invalid(devcloud_core::Problem::FuseMissing)) // shortcut: a mount that never appears is reported as missing fuse3, the usual cause
     }
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {

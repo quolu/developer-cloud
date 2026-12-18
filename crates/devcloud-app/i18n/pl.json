@@ -142,5 +142,13 @@
  "settings.about": "O programie",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licencja MIT",
- "settings.mac_scanners_note": "W systemie macOS zapytania Finder i Spotlight są filtrowane automatycznie. macOS nie pozwala aplikacjom sprawdzić, który program przegląda folder, dlatego lista programów w tle do pominięcia nie jest tu dostępna."
+ "settings.mac_scanners_note": "W systemie macOS zapytania Finder i Spotlight są filtrowane automatycznie. macOS nie pozwala aplikacjom sprawdzić, który program przegląda folder, dlatego lista programów w tle do pominięcia nie jest tu dostępna.",
+ "err.secret_store": "Zapisanie hasła wymaga bezpiecznego magazynu systemu (Pęk kluczy w macOS, Menedżer poświadczeń w Windows, Secret Service, np. GNOME Keyring lub KWallet, w Linux). Uruchom go lub zainstaluj, a następnie spróbuj ponownie.",
+ "err.fuse_missing": "Przenoszenie folderów w Linux wymaga fuse3. Zainstaluj fuse3, upewnij się, że /dev/fuse jest dostępny, i spróbuj ponownie.",
+ "err.state": "Aplikacja jest w nieoczekiwanym stanie: {detail}",
+ "err.config": "Nie udało się użyć ustawień: {detail}",
+ "err.db": "Baza danych aplikacji zgłosiła problem: {detail}",
+ "err.json": "Nie udało się odczytać pliku danych: {detail}",
+ "wizard.test_first": "Przycisk „Dalej” stanie się dostępny po pomyślnym teście połączenia.",
+ "tray.start_failed": "Nie udało się uruchomić: otwórz Developer Cloud, aby zobaczyć szczegóły"
 }

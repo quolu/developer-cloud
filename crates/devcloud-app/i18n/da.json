@@ -142,5 +142,13 @@
  "settings.about": "Om",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT-licens",
- "settings.mac_scanners_note": "På macOS filtreres opslag fra Finder og Spotlight automatisk fra. macOS lader ikke apps se, hvilket program der kigger på en mappe, så en liste over baggrundsprogrammer, der skal ignoreres, er ikke tilgængelig her."
+ "settings.mac_scanners_note": "På macOS filtreres opslag fra Finder og Spotlight automatisk fra. macOS lader ikke apps se, hvilket program der kigger på en mappe, så en liste over baggrundsprogrammer, der skal ignoreres, er ikke tilgængelig her.",
+ "err.secret_store": "Det kræver systemets hemmelige lager at gemme adgangskoden (Keychain på macOS, Credential Manager på Windows, en Secret Service som GNOME Keyring eller KWallet på Linux). Start eller installer et, og prøv igen.",
+ "err.fuse_missing": "Det kræver fuse3 at flytte mapper på Linux. Installer fuse3, og sørg for, at /dev/fuse er tilgængelig, og prøv derefter igen.",
+ "err.state": "Appen er i en uventet tilstand: {detail}",
+ "err.config": "Indstillingerne kunne ikke bruges: {detail}",
+ "err.db": "Appens database rapporterede et problem: {detail}",
+ "err.json": "En datafil kunne ikke læses: {detail}",
+ "wizard.test_first": "Næste låses op, når forbindelsestesten lykkes.",
+ "tray.start_failed": "Kunne ikke starte: åbn Developer Cloud for at se detaljer"
 }

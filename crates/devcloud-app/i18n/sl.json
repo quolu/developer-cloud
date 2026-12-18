@@ -142,5 +142,13 @@
  "settings.about": "O aplikaciji",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licenca MIT",
- "settings.mac_scanners_note": "V macOS se iskanja Finderja in Spotlighta samodejno filtrirajo. macOS aplikacijam ne dovoli videti, kateri program gleda mapo, zato seznam programov v ozadju, ki jih je treba prezreti, tu ni na voljo."
+ "settings.mac_scanners_note": "V macOS se iskanja Finderja in Spotlighta samodejno filtrirajo. macOS aplikacijam ne dovoli videti, kateri program gleda mapo, zato seznam programov v ozadju, ki jih je treba prezreti, tu ni na voljo.",
+ "err.secret_store": "Za shranjevanje gesla je potrebna shramba skrivnosti vašega sistema (Keychain v macOS, Credential Manager v Windows, Secret Service, kot sta GNOME Keyring ali KWallet, v Linuxu). Zaženite ali namestite eno in poskusite znova.",
+ "err.fuse_missing": "Za premikanje map v Linuxu je potreben fuse3. Namestite fuse3, poskrbite, da je /dev/fuse na voljo, in poskusite znova.",
+ "err.state": "Aplikacija je v nepričakovanem stanju: {detail}",
+ "err.config": "Nastavitev ni bilo mogoče uporabiti: {detail}",
+ "err.db": "Zbirka podatkov aplikacije je sporočila težavo: {detail}",
+ "err.json": "Podatkovne datoteke ni bilo mogoče prebrati: {detail}",
+ "wizard.test_first": "Naprej se odklene, ko preizkus povezave uspe.",
+ "tray.start_failed": "Zagon ni uspel: odprite Developer Cloud za podrobnosti"
 }

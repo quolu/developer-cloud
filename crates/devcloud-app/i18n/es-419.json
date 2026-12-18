@@ -142,5 +142,13 @@
  "settings.about": "Acerca de",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licencia MIT",
- "settings.mac_scanners_note": "En macOS, las consultas de Finder y Spotlight se filtran automáticamente. macOS no permite que las apps sepan qué programa está viendo una carpeta, así que aquí no hay una lista de programas en segundo plano que se puedan ignorar."
+ "settings.mac_scanners_note": "En macOS, las consultas de Finder y Spotlight se filtran automáticamente. macOS no permite que las apps sepan qué programa está viendo una carpeta, así que aquí no hay una lista de programas en segundo plano que se puedan ignorar.",
+ "err.secret_store": "Guardar la contraseña requiere el almacén de secretos de tu sistema (Llavero en macOS, Administrador de credenciales en Windows, un Secret Service como GNOME Keyring o KWallet en Linux). Inicia o instala uno e inténtalo de nuevo.",
+ "err.fuse_missing": "Mover carpetas en Linux requiere fuse3. Instala fuse3 y asegúrate de que /dev/fuse esté disponible; después, inténtalo de nuevo.",
+ "err.state": "La aplicación está en un estado inesperado: {detail}",
+ "err.config": "No se pudo usar la configuración: {detail}",
+ "err.db": "La base de datos de la aplicación reportó un problema: {detail}",
+ "err.json": "No se pudo leer un archivo de datos: {detail}",
+ "wizard.test_first": "«Siguiente» se activa cuando la prueba de conexión se completa correctamente.",
+ "tray.start_failed": "No se pudo iniciar: abre Developer Cloud para ver los detalles"
 }

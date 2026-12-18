@@ -142,5 +142,13 @@
  "settings.about": "Despre",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licență MIT",
- "settings.mac_scanners_note": "Pe macOS, căutările din Finder și Spotlight sunt filtrate automat. macOS nu permite aplicațiilor să vadă ce program se uită la un dosar, așa că o listă de programe din fundal de ignorat nu este disponibilă aici."
+ "settings.mac_scanners_note": "Pe macOS, căutările din Finder și Spotlight sunt filtrate automat. macOS nu permite aplicațiilor să vadă ce program se uită la un dosar, așa că o listă de programe din fundal de ignorat nu este disponibilă aici.",
+ "err.secret_store": "Salvarea parolei necesită stocarea de secrete a sistemului dumneavoastră (Keychain pe macOS, Credential Manager pe Windows, un Secret Service precum GNOME Keyring sau KWallet pe Linux). Porniți sau instalați una, apoi încercați din nou.",
+ "err.fuse_missing": "Mutarea folderelor pe Linux necesită fuse3. Instalați fuse3 și asigurați-vă că /dev/fuse este disponibil, apoi încercați din nou.",
+ "err.state": "Aplicația se află într-o stare neașteptată: {detail}",
+ "err.config": "Setările nu au putut fi folosite: {detail}",
+ "err.db": "Baza de date a aplicației a raportat o problemă: {detail}",
+ "err.json": "Un fișier de date nu a putut fi citit: {detail}",
+ "wizard.test_first": "Înainte se deblochează după ce testul conexiunii reușește.",
+ "tray.start_failed": "Pornirea nu a reușit: deschideți Developer Cloud pentru detalii"
 }

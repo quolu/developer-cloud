@@ -142,5 +142,13 @@
  "settings.about": "About",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT License",
- "settings.mac_scanners_note": "On macOS, Finder and Spotlight lookups are filtered automatically. macOS does not let apps tell which program is looking at a folder, so a list of background programs to ignore is not available here."
+ "settings.mac_scanners_note": "On macOS, Finder and Spotlight lookups are filtered automatically. macOS does not let apps tell which program is looking at a folder, so a list of background programs to ignore is not available here.",
+ "err.secret_store": "Saving the password needs your system's secret store (Keychain on macOS, Credential Manager on Windows, a Secret Service such as GNOME Keyring or KWallet on Linux). Start or install one, then try again.",
+ "err.fuse_missing": "Moving folders on Linux needs fuse3. Install fuse3 and make sure /dev/fuse is available, then try again.",
+ "err.state": "The app is in an unexpected state: {detail}",
+ "err.config": "The settings could not be used: {detail}",
+ "err.db": "The app's database reported a problem: {detail}",
+ "err.json": "A data file could not be read: {detail}",
+ "wizard.test_first": "Next unlocks once the connection test succeeds.",
+ "tray.start_failed": "Could not start: open Developer Cloud for details"
 }

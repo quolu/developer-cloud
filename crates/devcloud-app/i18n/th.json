@@ -142,5 +142,13 @@
  "settings.about": "เกี่ยวกับ",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "สัญญาอนุญาต MIT",
- "settings.mac_scanners_note": "บน macOS การเข้าถึงของ Finder และ Spotlight จะถูกกรองออกโดยอัตโนมัติ macOS ไม่ให้แอประบุได้ว่าโปรแกรมใดกำลังดูโฟลเดอร์อยู่ จึงไม่มีรายการโปรแกรมเบื้องหลังที่จะละเว้นให้ใช้ที่นี่"
+ "settings.mac_scanners_note": "บน macOS การเข้าถึงของ Finder และ Spotlight จะถูกกรองออกโดยอัตโนมัติ macOS ไม่ให้แอประบุได้ว่าโปรแกรมใดกำลังดูโฟลเดอร์อยู่ จึงไม่มีรายการโปรแกรมเบื้องหลังที่จะละเว้นให้ใช้ที่นี่",
+ "err.secret_store": "การบันทึกรหัสผ่านต้องใช้ที่เก็บข้อมูลลับของระบบ (Keychain บน macOS, Credential Manager บน Windows, Secret Service เช่น GNOME Keyring หรือ KWallet บน Linux) โปรดเปิดใช้งานหรือติดตั้ง แล้วลองอีกครั้ง",
+ "err.fuse_missing": "การย้ายโฟลเดอร์บน Linux ต้องใช้ fuse3 โปรดติดตั้ง fuse3 และตรวจสอบว่าใช้ /dev/fuse ได้ แล้วลองอีกครั้ง",
+ "err.state": "แอปอยู่ในสถานะที่ไม่คาดคิด: {detail}",
+ "err.config": "ไม่สามารถใช้การตั้งค่าได้: {detail}",
+ "err.db": "ฐานข้อมูลของแอปรายงานปัญหา: {detail}",
+ "err.json": "ไม่สามารถอ่านไฟล์ข้อมูลได้: {detail}",
+ "wizard.test_first": "ปุ่ม ถัดไป จะใช้งานได้เมื่อการทดสอบการเชื่อมต่อสำเร็จ",
+ "tray.start_failed": "เริ่มต้นไม่ได้: เปิด Developer Cloud เพื่อดูรายละเอียด"
 }

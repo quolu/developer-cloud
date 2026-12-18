@@ -142,5 +142,13 @@
  "settings.about": "정보",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT 라이선스",
- "settings.mac_scanners_note": "macOS에서는 Finder와 Spotlight의 조회가 자동으로 걸러집니다. macOS는 앱이 어떤 프로그램이 폴더를 보고 있는지 알 수 없게 하므로, 무시할 백그라운드 프로그램 목록은 여기서 사용할 수 없습니다."
+ "settings.mac_scanners_note": "macOS에서는 Finder와 Spotlight의 조회가 자동으로 걸러집니다. macOS는 앱이 어떤 프로그램이 폴더를 보고 있는지 알 수 없게 하므로, 무시할 백그라운드 프로그램 목록은 여기서 사용할 수 없습니다.",
+ "err.secret_store": "비밀번호를 저장하려면 시스템의 비밀 저장소가 필요합니다(macOS는 키체인, Windows는 자격 증명 관리자, Linux는 GNOME Keyring이나 KWallet 같은 Secret Service). 이를 시작하거나 설치한 뒤 다시 시도해 주세요.",
+ "err.fuse_missing": "Linux에서 폴더를 옮기려면 fuse3가 필요합니다. fuse3를 설치하고 /dev/fuse를 사용할 수 있는지 확인한 뒤 다시 시도해 주세요.",
+ "err.state": "앱이 예상치 못한 상태입니다: {detail}",
+ "err.config": "설정을 사용할 수 없습니다: {detail}",
+ "err.db": "앱의 데이터베이스에서 문제가 발생했습니다: {detail}",
+ "err.json": "데이터 파일을 읽을 수 없습니다: {detail}",
+ "wizard.test_first": "연결 테스트에 성공하면 '다음'을 누를 수 있습니다.",
+ "tray.start_failed": "시작할 수 없습니다: 자세한 내용은 Developer Cloud를 열어 확인해 주세요"
 }

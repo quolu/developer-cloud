@@ -142,5 +142,13 @@
  "settings.about": "परिचय",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT लाइसेंस",
- "settings.mac_scanners_note": "macOS पर Finder और Spotlight की पड़ताल अपने-आप छाँट दी जाती है। macOS ऐप्स को यह नहीं बताने देता कि कौन-सा प्रोग्राम किसी फ़ोल्डर को देख रहा है, इसलिए अनदेखा करने के लिए बैकग्राउंड प्रोग्राम की सूची यहाँ उपलब्ध नहीं है।"
+ "settings.mac_scanners_note": "macOS पर Finder और Spotlight की पड़ताल अपने-आप छाँट दी जाती है। macOS ऐप्स को यह नहीं बताने देता कि कौन-सा प्रोग्राम किसी फ़ोल्डर को देख रहा है, इसलिए अनदेखा करने के लिए बैकग्राउंड प्रोग्राम की सूची यहाँ उपलब्ध नहीं है।",
+ "err.secret_store": "पासवर्ड सहेजने के लिए आपके सिस्टम का सीक्रेट स्टोर चाहिए (macOS पर Keychain, Windows पर Credential Manager, Linux पर GNOME Keyring या KWallet जैसा Secret Service)। इसे शुरू करें या इंस्टॉल करें, फिर दोबारा कोशिश करें।",
+ "err.fuse_missing": "Linux पर फ़ोल्डर ले जाने के लिए fuse3 चाहिए। fuse3 इंस्टॉल करें और सुनिश्चित करें कि /dev/fuse उपलब्ध है, फिर दोबारा कोशिश करें।",
+ "err.state": "ऐप एक अप्रत्याशित स्थिति में है: {detail}",
+ "err.config": "सेटिंग उपयोग नहीं की जा सकीं: {detail}",
+ "err.db": "ऐप के डेटाबेस ने समस्या बताई: {detail}",
+ "err.json": "डेटा फ़ाइल पढ़ी नहीं जा सकी: {detail}",
+ "wizard.test_first": "कनेक्शन टेस्ट सफल होने पर \"आगे\" उपलब्ध होगा।",
+ "tray.start_failed": "शुरू नहीं हो सका: ब्योरे के लिए Developer Cloud खोलें"
 }

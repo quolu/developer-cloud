@@ -142,5 +142,13 @@
  "settings.about": "À propos",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licence MIT",
- "settings.mac_scanners_note": "Sous macOS, les consultations de Finder et de Spotlight sont filtrées automatiquement. macOS ne permet pas aux applications de savoir quel programme consulte un dossier ; une liste de programmes en arrière-plan à ignorer n’est donc pas disponible ici."
+ "settings.mac_scanners_note": "Sous macOS, les consultations de Finder et de Spotlight sont filtrées automatiquement. macOS ne permet pas aux applications de savoir quel programme consulte un dossier ; une liste de programmes en arrière-plan à ignorer n’est donc pas disponible ici.",
+ "err.secret_store": "L'enregistrement du mot de passe nécessite le magasin de secrets de votre système (Trousseau d'accès sur macOS, Gestionnaire d'identifiants sur Windows, un Secret Service tel que GNOME Keyring ou KWallet sur Linux). Démarrez-en un ou installez-en un, puis réessayez.",
+ "err.fuse_missing": "Le déplacement de dossiers sous Linux nécessite fuse3. Installez fuse3 et assurez-vous que /dev/fuse est disponible, puis réessayez.",
+ "err.state": "L'application est dans un état inattendu : {detail}",
+ "err.config": "Les paramètres n'ont pas pu être utilisés : {detail}",
+ "err.db": "La base de données de l'application a signalé un problème : {detail}",
+ "err.json": "Un fichier de données n'a pas pu être lu : {detail}",
+ "wizard.test_first": "« Suivant » se débloque une fois le test de connexion réussi.",
+ "tray.start_failed": "Démarrage impossible : ouvrez Developer Cloud pour plus de détails"
 }

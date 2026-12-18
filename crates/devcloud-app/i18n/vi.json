@@ -142,5 +142,13 @@
  "settings.about": "Giới thiệu",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Giấy phép MIT",
- "settings.mac_scanners_note": "Trên macOS, các truy vấn của Finder và Spotlight được lọc tự động. macOS không cho ứng dụng biết chương trình nào đang xem một thư mục, nên không có danh sách chương trình nền cần bỏ qua ở đây."
+ "settings.mac_scanners_note": "Trên macOS, các truy vấn của Finder và Spotlight được lọc tự động. macOS không cho ứng dụng biết chương trình nào đang xem một thư mục, nên không có danh sách chương trình nền cần bỏ qua ở đây.",
+ "err.secret_store": "Để lưu mật khẩu, bạn cần kho bảo mật của hệ thống (Keychain trên macOS, Credential Manager trên Windows, một Secret Service như GNOME Keyring hoặc KWallet trên Linux). Hãy khởi động hoặc cài đặt một kho, rồi thử lại.",
+ "err.fuse_missing": "Để di chuyển thư mục trên Linux, bạn cần fuse3. Hãy cài đặt fuse3 và đảm bảo /dev/fuse khả dụng, rồi thử lại.",
+ "err.state": "Ứng dụng đang ở trạng thái không mong muốn: {detail}",
+ "err.config": "Không thể sử dụng phần cài đặt: {detail}",
+ "err.db": "Cơ sở dữ liệu của ứng dụng báo có sự cố: {detail}",
+ "err.json": "Không thể đọc tệp dữ liệu: {detail}",
+ "wizard.test_first": "Nút Tiếp chỉ khả dụng sau khi kiểm tra kết nối thành công.",
+ "tray.start_failed": "Không thể khởi động: hãy mở Developer Cloud để xem chi tiết"
 }

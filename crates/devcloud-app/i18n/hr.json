@@ -142,5 +142,13 @@
  "settings.about": "O aplikaciji",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT licenca",
- "settings.mac_scanners_note": "Na macOS-u se pretraživanja Findera i Spotlighta filtriraju automatski. macOS ne dopušta aplikacijama da vide koji program gleda mapu, pa popis pozadinskih programa koje treba zanemariti ovdje nije dostupan."
+ "settings.mac_scanners_note": "Na macOS-u se pretraživanja Findera i Spotlighta filtriraju automatski. macOS ne dopušta aplikacijama da vide koji program gleda mapu, pa popis pozadinskih programa koje treba zanemariti ovdje nije dostupan.",
+ "err.secret_store": "Za spremanje lozinke potrebna je pohrana tajni vašeg sustava (Keychain na macOS-u, Credential Manager na Windowsima, Secret Service poput GNOME Keyringa ili KWalleta na Linuxu). Pokrenite je ili instalirajte i pokušajte ponovno.",
+ "err.fuse_missing": "Za premještanje mapa na Linuxu potreban je fuse3. Instalirajte fuse3, provjerite je li /dev/fuse dostupan i pokušajte ponovno.",
+ "err.state": "Aplikacija je u neočekivanom stanju: {detail}",
+ "err.config": "Postavke se nisu mogle upotrijebiti: {detail}",
+ "err.db": "Baza podataka aplikacije prijavila je problem: {detail}",
+ "err.json": "Podatkovna datoteka nije se mogla pročitati: {detail}",
+ "wizard.test_first": "Dalje se otključava nakon uspješnog testa veze.",
+ "tray.start_failed": "Pokretanje nije uspjelo: otvorite Developer Cloud za pojedinosti"
 }

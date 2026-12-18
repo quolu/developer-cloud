@@ -142,5 +142,13 @@
  "settings.about": "Quant a",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Llicència MIT",
- "settings.mac_scanners_note": "Al macOS, les consultes de Finder i Spotlight es filtren automàticament. El macOS no permet que les aplicacions sàpiguen quin programa està mirant una carpeta, de manera que aquí no hi ha una llista de programes en segon pla per ignorar."
+ "settings.mac_scanners_note": "Al macOS, les consultes de Finder i Spotlight es filtren automàticament. El macOS no permet que les aplicacions sàpiguen quin programa està mirant una carpeta, de manera que aquí no hi ha una llista de programes en segon pla per ignorar.",
+ "err.secret_store": "Per desar la contrasenya cal l'emmagatzematge de secrets del sistema (Keychain a macOS, Credential Manager a Windows, un Secret Service com GNOME Keyring o KWallet a Linux). Inicieu-ne o instal·leu-ne un i torneu-ho a provar.",
+ "err.fuse_missing": "Per moure carpetes a Linux cal fuse3. Instal·leu fuse3 i assegureu-vos que /dev/fuse estigui disponible, i torneu-ho a provar.",
+ "err.state": "L'aplicació és en un estat inesperat: {detail}",
+ "err.config": "No s'ha pogut utilitzar la configuració: {detail}",
+ "err.db": "La base de dades de l'aplicació ha informat d'un problema: {detail}",
+ "err.json": "No s'ha pogut llegir un fitxer de dades: {detail}",
+ "wizard.test_first": "«Següent» s'activarà quan la prova de connexió tingui èxit.",
+ "tray.start_failed": "No s'ha pogut iniciar: obriu Developer Cloud per veure'n els detalls"
 }

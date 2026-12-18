@@ -142,5 +142,13 @@
  "settings.about": "Sobre",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "Licença MIT",
- "settings.mac_scanners_note": "No macOS, as consultas do Finder e do Spotlight são filtradas automaticamente. O macOS não permite que os apps saibam qual programa está olhando uma pasta, então não há aqui uma lista de programas em segundo plano para ignorar."
+ "settings.mac_scanners_note": "No macOS, as consultas do Finder e do Spotlight são filtradas automaticamente. O macOS não permite que os apps saibam qual programa está olhando uma pasta, então não há aqui uma lista de programas em segundo plano para ignorar.",
+ "err.secret_store": "Salvar a senha exige o repositório de segredos do sistema (Chaveiro no macOS, Gerenciador de Credenciais no Windows, um Secret Service como GNOME Keyring ou KWallet no Linux). Inicie ou instale um e tente novamente.",
+ "err.fuse_missing": "Mover pastas no Linux exige o fuse3. Instale o fuse3 e confirme que o /dev/fuse está disponível; depois, tente novamente.",
+ "err.state": "O app está em um estado inesperado: {detail}",
+ "err.config": "Não foi possível usar as configurações: {detail}",
+ "err.db": "O banco de dados do app relatou um problema: {detail}",
+ "err.json": "Não foi possível ler um arquivo de dados: {detail}",
+ "wizard.test_first": "\"Avançar\" é liberado quando o teste de conexão for bem-sucedido.",
+ "tray.start_failed": "Não foi possível iniciar: abra o Developer Cloud para ver os detalhes"
 }

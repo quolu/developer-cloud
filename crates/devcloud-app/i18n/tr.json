@@ -142,5 +142,13 @@
  "settings.about": "Hakkında",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT Lisansı",
- "settings.mac_scanners_note": "macOS'ta Finder ve Spotlight sorguları otomatik olarak süzülür. macOS uygulamaların bir klasöre hangi programın baktığını öğrenmesine izin vermez, bu yüzden yok sayılacak arka plan programları listesi burada kullanılamaz."
+ "settings.mac_scanners_note": "macOS'ta Finder ve Spotlight sorguları otomatik olarak süzülür. macOS uygulamaların bir klasöre hangi programın baktığını öğrenmesine izin vermez, bu yüzden yok sayılacak arka plan programları listesi burada kullanılamaz.",
+ "err.secret_store": "Parolayı kaydetmek için sisteminizin güvenli deposu gerekir (macOS'ta Anahtar Zinciri, Windows'ta Kimlik Bilgisi Yöneticisi, Linux'ta GNOME Keyring veya KWallet gibi bir Secret Service). Birini başlatın veya kurun, ardından tekrar deneyin.",
+ "err.fuse_missing": "Linux'ta klasörleri taşımak için fuse3 gerekir. fuse3'ü kurun, /dev/fuse'un kullanılabilir olduğundan emin olun ve tekrar deneyin.",
+ "err.state": "Uygulama beklenmedik bir durumda: {detail}",
+ "err.config": "Ayarlar kullanılamadı: {detail}",
+ "err.db": "Uygulamanın veritabanı bir sorun bildirdi: {detail}",
+ "err.json": "Bir veri dosyası okunamadı: {detail}",
+ "wizard.test_first": "Bağlantı testi başarılı olunca İleri düğmesi etkinleşir.",
+ "tray.start_failed": "Başlatılamadı: ayrıntılar için Developer Cloud'u açın"
 }

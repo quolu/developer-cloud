@@ -142,5 +142,13 @@
  "settings.about": "याबद्दल",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT परवाना",
- "settings.mac_scanners_note": "macOS वर Finder आणि Spotlight चे शोध आपोआप वगळले जातात. फोल्डर कोणता प्रोग्राम पाहत आहे हे macOS अ‍ॅप्सना कळू देत नाही, त्यामुळे दुर्लक्ष करायच्या बॅकग्राउंड प्रोग्रामची यादी येथे उपलब्ध नाही."
+ "settings.mac_scanners_note": "macOS वर Finder आणि Spotlight चे शोध आपोआप वगळले जातात. फोल्डर कोणता प्रोग्राम पाहत आहे हे macOS अ‍ॅप्सना कळू देत नाही, त्यामुळे दुर्लक्ष करायच्या बॅकग्राउंड प्रोग्रामची यादी येथे उपलब्ध नाही.",
+ "err.secret_store": "पासवर्ड जतन करण्यासाठी तुमच्या सिस्टीमचा सीक्रेट स्टोअर आवश्यक आहे (macOS वर Keychain, Windows वर Credential Manager, Linux वर GNOME Keyring किंवा KWallet सारखी Secret Service). एक सुरू करा किंवा इन्स्टॉल करा, मग पुन्हा प्रयत्न करा.",
+ "err.fuse_missing": "Linux वर फोल्डर हलवण्यासाठी fuse3 आवश्यक आहे. fuse3 इन्स्टॉल करा आणि /dev/fuse उपलब्ध असल्याची खात्री करा, मग पुन्हा प्रयत्न करा.",
+ "err.state": "अ‍ॅप अनपेक्षित स्थितीत आहे: {detail}",
+ "err.config": "सेटिंग्ज वापरता आल्या नाहीत: {detail}",
+ "err.db": "अ‍ॅपच्या डेटाबेसने समस्या नोंदवली: {detail}",
+ "err.json": "एक डेटा फाइल वाचता आली नाही: {detail}",
+ "wizard.test_first": "कनेक्शन चाचणी यशस्वी झाल्यावर “पुढे” सुरू होईल.",
+ "tray.start_failed": "सुरू करता आले नाही: तपशिलांसाठी Developer Cloud उघडा"
 }

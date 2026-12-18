@@ -91,16 +91,20 @@ impl UiState {
 }
 
 /// "System default" first, then every language by its native name. Returns true when the choice changed.
-fn language_picker(ui: &mut egui::Ui, be: &dyn Backend) -> bool {
+fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool {
     let pref = i18n::preference();
     let shown = if pref.is_empty() { t("settings.language_system") } else { i18n::locales().iter().find(|l| l.0 == pref).map(|l| l.1.to_string()).unwrap_or_default() };
     let mut pick: Option<String> = None;
-    egui::ComboBox::from_id_salt("language").selected_text(shown).height(360.0).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt("language").selected_text(shown).height(360.0).show_ui(ui, |ui| {
         if ui.selectable_label(pref.is_empty(), t("settings.language_system")).clicked() { pick = Some(String::new()); }
         for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); } }
     });
+    r.response.labelled_by(label);
     match pick { Some(p) if p != pref => { be.set_language(&p); true } _ => false }
 }
+
+/// The visible "Language" label and its picker as one unit, so the picker has an accessible name.
+fn language_row(ui: &mut egui::Ui, be: &dyn Backend) -> bool { ui.horizontal(|ui| { let l = ui.label(theme::secondary(t("settings.language"))); language_picker(ui, be, l.id) }).inner }
 
 /// A localized sentence for an error code (see devcloud_core::Error::code); unknown codes keep their detail.
 fn localize(code: &str, detail: &str) -> String {
@@ -108,6 +112,7 @@ fn localize(code: &str, detail: &str) -> String {
     match code {
         "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
         "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
+        "fuse_missing" => t("err.fuse_missing"), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
         "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"),
         _ => tf("err.generic", &d),
     }
@@ -156,10 +161,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if configured { main_header(ui, st, be); } else { wizard_chrome(ui, st, be); }
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24))).show_inside(ui, |ui| {
         if let Some((good, m)) = st.banner.clone() {
-            theme::card(ui, |ui| ui.horizontal(|ui| {
-                ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; } });
-            }));
+            // text wraps inside the card, Dismiss sits under it: a long message never widens the page
+            theme::card(ui, |ui| { ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m); if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; } });
         }
         if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
@@ -185,18 +188,21 @@ fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
 // ---------------------------------------------------------------- wizard
 
 fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, label: &str, value: &mut String) {
-    ui.label(theme::secondary(label));
+    let l = ui.label(theme::secondary(label));
     ui.horizontal(|ui| {
-        let w = (ui.available_width() - 130.0).max(120.0);
-        ui.add(egui::TextEdit::singleline(value).desired_width(w).margin(egui::Margin::symmetric(8, 6)));
-        if ui.button(t("common.browse")).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
+        let browse = t("common.browse");
+        // the button is as wide as its word needs (German "Durchsuchen…" is wider than a fixed 130 px)
+        let bw = ui.painter().layout_no_wrap(browse.clone(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 4.0;
+        let w = (ui.available_width() - bw).max(120.0);
+        ui.add(egui::TextEdit::singleline(value).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+        if ui.button(browse).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
     });
 }
 
 /// A labelled single-line field.
 fn field(ui: &mut egui::Ui, label: String, value: &mut String, password: bool) {
-    ui.label(theme::secondary(label));
-    ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)));
+    let l = ui.label(theme::secondary(label));
+    ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
 }
 
 /// Everything that names the archive destination; a probe result is stale once any of it changes.
@@ -214,9 +220,9 @@ fn wizard_ready(st: &UiState) -> bool {
 fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     egui::Panel::top("wiz-head").frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(24, 14))).show_inside(ui, |ui| {
         let head = |ui: &mut egui::Ui| { ui.add(theme::app_icon(ui.ctx(), 28.0)); ui.label(egui::RichText::new(t("wizard.title")).size(22.0).strong()); };
-        let lang = |ui: &mut egui::Ui| { ui.label(theme::secondary(t("settings.language"))); language_picker(ui, be); };
+        let lang = |ui: &mut egui::Ui| { language_row(ui, be); };
         if ui.available_width() < 620.0 { ui.horizontal_wrapped(|ui| { head(ui); lang(ui); }); }
-        else { ui.horizontal(|ui| { head(ui); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { language_picker(ui, be); ui.label(theme::secondary(t("settings.language"))); }); }); }
+        else { ui.horizontal(|ui| { head(ui); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { language_row(ui, be); }); }); }
         ui.horizontal(|ui| {
             let w = ((ui.available_width() - 150.0 - 3.0 * ui.spacing().item_spacing.x) / 4.0).max(20.0);
             for i in 0..4 {
@@ -244,6 +250,29 @@ fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 }
             });
         });
+    });
+    if st.wiz.step == 2 {
+        // added after the footer, so it stacks directly above it
+        egui::Panel::bottom("wiz-test").frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(24, 10))).show_inside(ui, |ui| wizard_test(ui, st, be));
+    }
+}
+
+/// The destination test sits in its own pinned strip above Back / Next, so the button, its spinner and its answer are always on screen.
+fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
+    ui.horizontal_wrapped(|ui| {
+        if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing && wizard_dest_filled(&st.wiz)).clicked() {
+            st.wiz.probe = None;
+            // the password goes to the OS secret store first (mounting reads it from there), never into config.toml
+            let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
+            match stored { Err(e) => st.wiz.probe = Some(Err(e)), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
+        }
+        if st.wiz.probing { ui.spinner(); ui.label(t("common.checking")); }
+        match &st.wiz.probe {
+            Some(Ok(())) => { ui.colored_label(theme::GREEN, t("wizard.probe_ok")); }
+            Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); }
+            None if !st.wiz.probing => { ui.label(theme::secondary(t("wizard.test_first"))); } // why Next is disabled
+            None => {}
+        }
     });
 }
 
@@ -283,21 +312,11 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     ui.label(theme::secondary(t("wizard.password_note")));
                 }
                 if wizard_dest(&st.wiz) != before { st.wiz.probe = None; } // a result is only valid for the destination it tested
-                ui.horizontal(|ui| {
-                    if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing && wizard_dest_filled(&st.wiz)).clicked() {
-                        st.wiz.probe = None;
-                        // the password goes to the OS secret store first (mounting reads it from there), never into config.toml
-                        let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
-                        match stored { Err(e) => st.wiz.probe = Some(Err(e)), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
-                    }
-                    if st.wiz.probing { ui.spinner(); ui.label(t("common.checking")); }
-                    match &st.wiz.probe { Some(Ok(())) => { ui.colored_label(theme::GREEN, t("wizard.probe_ok")); } Some(Err(e)) => { ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())])); } None => {} }
-                });
             }),
             _ => theme::card(ui, |ui| {
                 ui.label(theme::title(t("common.rules")));
-                ui.horizontal(|ui| { ui.label(t("wizard.idle_before")); ui.add(egui::DragValue::new(&mut st.wiz.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
-                ui.horizontal(|ui| { ui.label(t("wizard.compression")); ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19)); });
+                ui.horizontal(|ui| { let l = ui.label(t("wizard.idle_before")); ui.add(egui::DragValue::new(&mut st.wiz.idle_hours).range(1..=24 * 365)).labelled_by(l.id); ui.label(t("common.hours")); });
+                ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19)).labelled_by(l.id); });
                 ui.checkbox(&mut st.wiz.autostart, t("common.autostart"));
                 ui.label(theme::secondary(t("wizard.pin_hint")));
                 if let Some(e) = &st.wiz.error { ui.colored_label(theme::RED, e); }
@@ -385,7 +404,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
     ui.horizontal_wrapped(|ui| {
         let w = 200.0_f32.min((ui.available_width() - 80.0).max(100.0));
-        ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(w).margin(egui::Margin::symmetric(8, 6)));
+        let l = ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
         ui.selectable_value(&mut st.sort, Sort::Name, t("dashboard.sort_name")); ui.selectable_value(&mut st.sort, Sort::State, t("dashboard.sort_state")); ui.selectable_value(&mut st.sort, Sort::Recent, t("dashboard.sort_recent"));
@@ -397,7 +416,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| theme::card(ui, |ui| {
         if rows.is_empty() { ui.label(theme::secondary(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") })); }
         ui.spacing_mut().button_padding = egui::vec2(9.0, 6.0);
-        let wide = ui.available_width() >= 760.0; // narrower (small window, 200% zoom): each project becomes a wrapping block, nothing clips
+        let wide = ui.available_width() >= grid_need(ui, &rows, now, root.is_some()); // the grid only when its columns fit; otherwise each project is a wrapping block, nothing clips
         let grid_rows = |ui: &mut egui::Ui| {
             for p in rows {
                 let working = matches!(p.state.as_str(), "MIRRORING" | "EVICTING" | "HYDRATING") || st.busy.contains(&format!("evict:{}", p.name)) || st.busy.contains(&format!("restore:{}", p.name));
@@ -417,6 +436,22 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         };
         if wide { egui::Grid::new("projects").num_columns(4).striped(true).spacing([12.0, 10.0]).show(ui, |ui| grid_rows(ui)); } else { grid_rows(ui); }
     }));
+}
+
+/// Width the 4-column grid needs for these rows: the widest cell of every column plus the gaps.
+fn grid_need(ui: &egui::Ui, rows: &[&devcloud_core::core::ProjectInfo], now: u64, open: bool) -> f32 {
+    let w = |s: &str, st: egui::TextStyle| ui.painter().layout_no_wrap(s.to_string(), st.resolve(ui.style()), egui::Color32::WHITE).size().x;
+    let (pad, sp) = (2.0 * 9.0, ui.spacing().item_spacing.x);
+    let btn = |k: &str| w(&t(k), egui::TextStyle::Button) + pad;
+    let (mut c1, mut c2, mut c3, mut c4) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    for p in rows {
+        c1 = c1.max(w(&p.name, egui::TextStyle::Body) * 1.12);
+        let word = match p.state.as_str() { "EVICTED" => "project.on_archive", "LOCAL" if p.pinned => "project.pinned", "LOCAL" => "project.local", "MIRRORING" => "project.archiving", "EVICTING" => "project.moving", _ => "project.restoring" };
+        c2 = c2.max(w(&t(word), egui::TextStyle::Body) + 20.0 + 14.0 + 6.0 + 2.0 * (18.0 + sp)); // badge + pin mark + spinner
+        c3 = c3.max(w(&ago(now, p.last_active), egui::TextStyle::Body));
+        c4 = c4.max(btn(if p.pinned { "project.unpin" } else { "project.pin" }) + btn("project.evict").max(btn("project.restore")) * 2.0 + if open { btn("project.open") } else { 0.0 } + 3.0 * sp);
+    }
+    c1 + c2 + c3 + c4 + 3.0 * 12.0 + 16.0
 }
 
 fn project_buttons(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend, p: &devcloud_core::core::ProjectInfo, working: bool, root: &Option<PathBuf>) {
@@ -449,8 +484,8 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("common.rules")));
-            ui.horizontal(|ui| { ui.label(t("settings.idle_after")); ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365)); ui.label(t("common.hours")); });
-            ui.horizontal(|ui| { ui.label(t("settings.compression")); ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19)); });
+            ui.horizontal(|ui| { let l = ui.label(t("settings.idle_after")); ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365)).labelled_by(l.id); ui.label(t("common.hours")); });
+            ui.horizontal(|ui| { let l = ui.label(t("settings.compression")); ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19)).labelled_by(l.id); });
             field(ui, t("settings.pins"), &mut d.pins, false);
             #[cfg(not(target_os = "macos"))]
             { field(ui, t("settings.scanners"), &mut d.scanners, false); ui.label(theme::secondary(t("settings.scanners_note"))); }
@@ -474,7 +509,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     if ui.add_enabled(has, egui::Button::new(t("settings.delete_pw"))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, e)); } }
                 });
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() {
                     st.probe_result = None;
                     apply_draft(&mut d);
@@ -488,7 +523,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.system")));
             if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, e)); d.autostart = be.autostart_enabled(); } }
-            ui.horizontal(|ui| { ui.label(t("settings.language")); if language_picker(ui, be) { d.cfg.language = i18n::preference(); } });
+            if language_row(ui, be) { d.cfg.language = i18n::preference(); }
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.about")));
@@ -636,6 +671,33 @@ mod tests {
         assert!(render(&mut st, &be, 800, 560, "settings") > 12);
         st.tab = Tab::Logs;
         assert!(render(&mut st, &be, 800, 400, "logs") > 6);
+    }
+
+    #[test]
+    fn default_window_keeps_actions_on_screen() {
+        let mut be = dash();
+        let long = "gio: smb://kim@nas.invalid/backup: volume doesn't exist or is not mounted, check that the NAS is switched on and reachable";
+        let mut wst = UiState::new();
+        wst.wiz.step = 2; wst.wiz.dest_smb = true; wst.wiz.smb_server = "nas".into(); wst.wiz.smb_share = "backup".into();
+        wst.wiz.probe = Some(Err(long.into()));
+        assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_err") > 8);
+        wst.wiz.probe = None;
+        assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_hint") > 8);
+        let snap = be.snap.as_mut().unwrap();
+        snap.projects = vec![project("developer-cloud-public-website", "LOCAL", true, 300), project("my-company-internal-tools-monorepo", "EVICTING", false, 400), project("alpha", "EVICTED", true, 90_000)];
+        let mut st = UiState::new();
+        st.banner = Some((false, format!("Something went wrong: {long} {long}")));
+        assert!(render(&mut st, &be, 880, 620, "r2_dashboard_banner") > 12);
+        st.tab = Tab::Settings;
+        assert!(render(&mut st, &be, 880, 620, "r2_settings_banner") > 12);
+    }
+
+    #[test]
+    fn new_error_codes_have_sentences() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        for c in ["fuse_missing", "state", "config", "db", "json"] { assert!(!localize(c, "x").starts_with("Something went wrong"), "{c}"); }
+        assert!(localize("fuse_missing", "").contains("fuse3"));
     }
 
     #[test]

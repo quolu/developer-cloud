@@ -142,5 +142,13 @@
  "settings.about": "Tietoja",
  "settings.version": "Developer Cloud v{version}",
  "settings.license": "MIT-lisenssi",
- "settings.mac_scanners_note": "macOS:ssä Finderin ja Spotlightin haut suodatetaan automaattisesti. macOS ei salli sovellusten nähdä, mikä ohjelma katsoo kansiota, joten ohitettavien taustaohjelmien luetteloa ei voi tässä käyttää."
+ "settings.mac_scanners_note": "macOS:ssä Finderin ja Spotlightin haut suodatetaan automaattisesti. macOS ei salli sovellusten nähdä, mikä ohjelma katsoo kansiota, joten ohitettavien taustaohjelmien luetteloa ei voi tässä käyttää.",
+ "err.secret_store": "Salasanan tallentaminen vaatii järjestelmäsi salaisuuksien tallennustilan (Keychain macOS:ssä, Credential Manager Windowsissa, Secret Service kuten GNOME Keyring tai KWallet Linuxissa). Käynnistä tai asenna sellainen ja yritä uudelleen.",
+ "err.fuse_missing": "Kansioiden siirtäminen Linuxissa vaatii fuse3:n. Asenna fuse3, varmista että /dev/fuse on käytettävissä ja yritä uudelleen.",
+ "err.state": "Sovellus on odottamattomassa tilassa: {detail}",
+ "err.config": "Asetuksia ei voitu käyttää: {detail}",
+ "err.db": "Sovelluksen tietokanta ilmoitti ongelmasta: {detail}",
+ "err.json": "Tiedostoa ei voitu lukea: {detail}",
+ "wizard.test_first": "Seuraava avautuu, kun yhteystesti onnistuu.",
+ "tray.start_failed": "Käynnistys ei onnistunut: avaa Developer Cloud nähdäksesi lisätiedot"
 }
