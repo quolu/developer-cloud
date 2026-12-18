@@ -154,6 +154,8 @@ impl Core {
                 self.set_state(&r.name, State::Local)?;
             }
         }
+        // an old stub dir left by a restore may hold a user write: keep it before the blanket sweep deletes every *.tmp
+        for r in self.db().list()? { self.keep_leftover(&r.name, &crate::gate::staged_path(&self.cfg.staging_dir(), &r.name))?; }
         archive::sweep_tmp(&self.cfg.staging_dir())?;
         if self.remote_up().is_ok() { archive::sweep_tmp(&self.hot().remote_root)?; }
         let rows = self.db().list()?;
@@ -310,7 +312,7 @@ impl Core {
         let staged = staged_path(&self.cfg.staging_dir(), project);
         let res = (|| -> Result<Meta> {
             fs::create_dir_all(self.cfg.staging_dir())?;
-            let _ = fs::remove_dir_all(&staged);
+            self.keep_leftover(project, &staged)?; // never remove_dir_all here: a leftover old stub dir may hold a write made during an earlier restore (RC11 N1)
             let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
             Ok(m)
@@ -334,18 +336,44 @@ impl Core {
     /// After the swap, `staged` is the old stub dir. Anything written into it between unmount and swap (Finder .DS_Store, an editor) is user data:
     /// move it into the project, or into <staging>/recovered/<project>-<time> when the name is taken; never delete it. Failures are logged.
     fn salvage_old_stub(&self, project: &str, dir: &std::path::Path, staged: &std::path::Path) {
-        let Ok(rd) = fs::read_dir(staged) else { return };
         let mut recovered: Option<PathBuf> = None;
-        for e in rd.flatten() {
+        // A writer that held a directory fd from before the swap can still create files here, so read again until the directory is really empty (RC11 N1).
+        loop {
+        let Ok(rd) = fs::read_dir(staged) else { break };
+        let entries: Vec<_> = rd.flatten().collect();
+        if entries.is_empty() {
+            match fs::remove_dir(staged) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => continue, // a file arrived after the read
+                Err(err) => { self.events.emit(Event::Error { project: project.into(), message: format!("restore cleanup left {}: {err}", staged.display()), code: "io".into() }); break }
+            }
+        }
+        let mut moved_any = false;
+        for e in entries {
             let to = dir.join(e.file_name());
             let moved = if to.symlink_metadata().is_err() { fs::rename(e.path(), &to).map(|_| ()) } else {
                 let rec = recovered.get_or_insert_with(|| self.cfg.staging_dir().join("recovered").join(format!("{project}-{}", now()))).clone();
                 fs::create_dir_all(&rec).and_then(|_| fs::rename(e.path(), rec.join(e.file_name())))
             };
-            if let Err(err) = moved { self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }); }
+            match moved { Ok(()) => moved_any = true, Err(err) => self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }) }
+        }
+        if !moved_any { break } // nothing could be moved: stop, the leftover is kept for keep_leftover
         }
         if let Some(r) = recovered { self.events.emit(Event::Error { project: project.into(), message: r.display().to_string(), code: "recovered".into() }); }
-        if let Err(err) = fs::remove_dir(staged) { self.events.emit(Event::Error { project: project.into(), message: format!("restore cleanup left {}: {err}", staged.display()), code: "io".into() }); }
+    }
+
+    /// A `<project>.tmp` that is still in staging before a restore is the old stub dir of an earlier restore (or a cut-off extract): move it to recovered/, never delete it.
+    fn keep_leftover(&self, project: &str, staged: &std::path::Path) -> Result<()> {
+        if !staged.exists() { return Ok(()); }
+        if dir_is_empty(staged) { return Ok(fs::remove_dir(staged)?); }
+        let rec = self.cfg.staging_dir().join("recovered");
+        fs::create_dir_all(&rec)?;
+        let mut to = rec.join(format!("{project}-{}-leftover", now()));
+        let mut n = 1; while to.symlink_metadata().is_ok() { to = rec.join(format!("{project}-{}-leftover-{n}", now())); n += 1; }
+        fs::rename(staged, &to)?;
+        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered".into() });
+        Ok(())
     }
 
     /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.

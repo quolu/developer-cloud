@@ -44,7 +44,7 @@ The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, f
 macOS treats the local mount that stands in for an evicted folder as a *network volume*. The first time each app (Terminal, Xcode, an editor, an AI tool) opens an evicted folder, macOS asks once whether that app may access network volumes. Choose Allow; macOS remembers it per app. Developer Cloud itself keeps one stable code signature across updates (when you use a Developer ID build), so it is not asked again after an upgrade.
 
 - A background helper (a launchd job, a script run by another service) gets no prompt and is refused. Allow it under System Settings > Privacy & Security (Network Volumes, or Full Disk Access).
-- A Finder window that shows an evicted folder closes when the folder is restored, because the network volume it shows is replaced by the real folder; reopen it.
+- A Finder window that shows an evicted folder closes (or jumps to the parent folder) when the folder is restored, because the network volume it shows is replaced by the real folder; reopen it.
 - A file opened while the folder is still a network volume shows "Locked" in its title until you save once; macOS may also show its version-history notice. Your edits are saved.
 
 ## How it works

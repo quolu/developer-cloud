@@ -331,6 +331,58 @@ fn write_between_unmount_and_swap_is_kept_and_row_ends_local() {
     assert!(!e.core.cfg.staging_dir().join("p1.tmp").exists());
 }
 
+/// RC11 N1: a writer that still holds the old stub dir keeps creating files after the swap; none that succeeded may be lost.
+#[test]
+fn writes_into_the_old_stub_dir_after_the_swap_are_all_kept() {
+    for round in 0..15 {
+        let e = env(&[]);
+        make_project(&e.root, "p1");
+        assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+        struct Late { done: Arc<std::sync::Mutex<Vec<String>>>, h: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> }
+        impl OsTransparentGate for Late {
+            fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+            fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+                fs::remove_file(d.join(".devcloud-stub"))?;
+                let tmp = d.with_extension("swap");
+                fs::rename(d, &tmp)?; fs::rename(s, d)?; fs::rename(&tmp, s)?;
+                let (s, done) = (s.to_path_buf(), self.done.clone());
+                *self.h.lock().unwrap() = Some(std::thread::spawn(move || for i in 0..3000 { let n = format!("late{i}.txt"); if fs::write(s.join(&n), "w").is_ok() { done.lock().unwrap().push(n); } }));
+                Ok(())
+            }
+            fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+        }
+        let done = Arc::new(std::sync::Mutex::new(vec![]));
+        let g = Arc::new(Late { done: done.clone(), h: Default::default() });
+        let c = Core::new(e.core.cfg.clone(), g.clone()).unwrap();
+        assert!(c.hydrate("p1").unwrap());
+        if let Some(h) = g.h.lock().unwrap().take() { h.join().unwrap(); }
+        // the writer may have created files after the last pass: the next restore or recovery must keep them too
+        c.recover().unwrap();
+        let rec = e.core.cfg.staging_dir().join("recovered");
+        let kept = |n: &str| e.root.join("p1").join(n).exists() || fs::read_dir(&rec).into_iter().flatten().flatten().any(|d| d.path().join(n).exists() || d.path().is_dir() && fs::read_dir(d.path()).unwrap().flatten().any(|x| x.path().join(n).exists()));
+        for n in done.lock().unwrap().iter() { assert!(kept(n), "round {round}: {n} was written successfully and then lost"); }
+    }
+}
+
+/// RC11 N1: a leftover <project>.tmp (old stub dir that could not be emptied) is kept in recovered/ by the next restore, never deleted.
+#[test]
+fn leftover_staging_dir_is_kept_not_deleted_by_the_next_restore() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let left = e.core.cfg.staging_dir().join("p1.tmp");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("mine.txt"), "precious").unwrap();
+    assert!(e.core.hydrate("p1").unwrap());
+    let found = fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| fs::read_to_string(d.path().join("mine.txt")).ok().as_deref() == Some("precious"));
+    assert!(found, "the leftover file survived in recovered/");
+    // and crash recovery keeps it too
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("again.txt"), "precious2").unwrap();
+    e.core.recover().unwrap();
+    assert!(fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| d.path().join("again.txt").exists()));
+}
+
 /// RC7 R7-1: an EVICTED row over a native folder that holds files only corrects the row; nothing is swapped out or deleted.
 #[test]
 fn evicted_row_over_native_folder_is_corrected_not_swapped() {

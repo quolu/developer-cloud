@@ -162,11 +162,14 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
     ui.data_mut(|d| d.insert_temp(key, r.inner.is_some()));
     let age_key = state.with("age");
     let age = ui.data(|d| d.get_temp::<u8>(age_key)).unwrap_or(0);
+    if r.inner.is_some() && age < 3 { ui.ctx().request_repaint(); } // the list takes the focus on its second frame
     ui.data_mut(|d| d.insert_temp(age_key, if r.inner.is_some() { (age + 1).min(3) } else { 0 }));
     // A pick closes the list one frame later, and the picked item still counts as focused then: remember the pick and hand focus back once it is closed (R7-3)
     let pk = state.with("picked");
     if pick.is_some() { ui.data_mut(|d| d.insert_temp(pk, true)); }
     let picked = ui.data(|d| d.get_temp::<bool>(pk)).unwrap_or(false);
+    // Esc closes the list in this very frame: the picker takes the focus now, so it never passes through the window root (RC11 N3)
+    if r.inner.is_some() && ui.input(|i| i.key_pressed(egui::Key::Escape)) { combo.request_focus(); }
     if r.inner.is_none() {
         if picked { ui.data_mut(|d| d.insert_temp(pk, false)); combo.request_focus(); }
         else if was_open && (ui.memory(|m| m.focused()).is_none() || ui.input(|i| i.key_pressed(egui::Key::Escape))) { combo.request_focus(); }
@@ -227,9 +230,11 @@ fn parse_smb(url: &str) -> (String, String, String) {
 
 pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     theme::apply(ui.ctx());
-    ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |b| b.set_label(t("app.name"))); // the window node is what holds the focus when nothing else does: never unnamed (RC9 K10)
+    ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |b| { b.set_label(t("app.name")); b.set_description(t("app.name")); }); // label alone does not reach macOS: AXDescription too; the window node is what holds the focus when nothing else does: never unnamed (RC9 K10)
     for n in be.take_notices() { absorb(st, be, n); }
     let configured = be.configured();
+    // a focus hand-off needs one more frame, and egui draws nothing without input: ask for the next frames so focus never waits on the next key (RC11 N3)
+    { let k = egui::Id::new("dc-fp-frames"); let n = ui.data(|d| d.get_temp::<u8>(k)).unwrap_or(0); if st.focus_pending { if n < 6 { ui.ctx().request_repaint(); } ui.data_mut(|d| d.insert_temp(k, n.saturating_add(1))); } else { ui.data_mut(|d| d.insert_temp(k, 0u8)); } }
     // Start hands the keyboard to the first control of the main screen (R8-L4)
     if st.was_configured == Some(false) && configured { st.focus_pending = true; }
     st.was_configured = Some(configured);
@@ -238,7 +243,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         if let Some((good, m)) = st.banner.clone() {
             let m = m.text();
             // text wraps inside the card, Dismiss sits under it: a long message never widens the page
-            theme::card(ui, |ui| { let go = live_gate(ui.ctx(), "banner"); /* held: empty, so the text appearing later is the announced change */ let r = ui.colored_label(if good { theme::GREEN } else { theme::RED }, if go { m.as_str() } else { "" }); if go { announce(r); } if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
+            // fixed(): a fresh id after each Dismiss, so Orca does not keep the earlier banner node as defunct and ignore the next one (RC11 N2)
+            fixed(ui, "banner", |ui| theme::card(ui, |ui| { let go = live_gate(ui.ctx(), "banner"); /* held: empty, so the text appearing later is the announced change */ let r = ui.colored_label(if good { theme::GREEN } else { theme::RED }, if go { m.as_str() } else { "" }); if go { announce(r); } if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } }));
         }
         if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
@@ -247,6 +253,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 
 fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
     st.busy.remove(&n.label);
+    // a failed engine start is already on the Dashboard card and in the tray: the same sentence in a banner would show it twice (RC11 N4)
+    if !n.ok && n.label != "setup" && be.startup_error().is_some_and(|(c, d)| n.code.as_deref() == Some(c.as_str()) && d == n.message) { return; }
     match n.label.as_str() {
         "probe" => { let r = if n.ok { Ok(()) } else { Err(Msg::coded(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); st.probe_fresh = true; }
         "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(Msg::coded(&n)); } else if let Some(e) = st.wiz.error.take() { st.banner = Some((false, e)); } } // a failed autostart is shown on the Dashboard once setup succeeded (RC10 M3)
@@ -333,15 +341,16 @@ fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     ui.horizontal(|ui| {
         // fixed ids: the focused Back / Next / Start keeps its focus when the other widgets come and go
+        let mut back_clicked = false; // Back may vanish with the focus: the primary button takes it in this same frame
         if st.wiz.step > 0 {
             let r = fixed(ui, "wiz-back", |ui| theme::button(ui, &t("common.back"), egui::vec2(104.0, 44.0), true));
-            if r.clicked() { st.focus_pending = true; st.wiz.step -= 1; }
+            if r.clicked() { st.focus_pending = true; st.wiz.step -= 1; back_clicked = true; }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if st.wiz.step < 3 {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)));
                 // keyboard step change that left no focus (the old button went away or is disabled here): continue at Next
-                if st.focus_pending && wizard_ready(st) && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
+                if st.focus_pending && wizard_ready(st) && (back_clicked || ui.memory(|m| m.focused()).is_none()) { r.request_focus(); st.focus_pending = false; }
                 if r.clicked() { st.focus_pending = true; st.wiz.step += 1; }
             } else {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting));
