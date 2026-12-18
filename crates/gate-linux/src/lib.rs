@@ -81,7 +81,7 @@ impl OsTransparentGate for LinuxGate {
         let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
         let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
         if r != 0 { return Err(io(std::io::Error::last_os_error())); }
-        std::fs::remove_dir(staged).map_err(io) // rmdir only: refuses to delete anything non-empty
+        Ok(()) // committed; Core::hydrate keeps whatever was written into the old stub dir (now at `staged`) and rmdirs it
     }
 
     fn is_stub(&self, dir: &Path) -> bool {

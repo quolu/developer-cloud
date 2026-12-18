@@ -299,3 +299,47 @@ fn renamed_or_deleted_folders_leave_the_list() {
     fs::remove_dir_all(e.root.join("old")).unwrap(); // a deleted stub: its archive is still the only copy
     assert!(e.core.status().unwrap().iter().any(|r| r.name == "old"));
 }
+
+/// Swap like macOS/Linux: after the unmount something wrote into the plain dir (Finder .DS_Store); the old stub dir ends up at `staged`.
+struct SwapGate { write: &'static [&'static str] }
+impl OsTransparentGate for SwapGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+        fs::remove_file(d.join(".devcloud-stub"))?; // unmounted: a plain dir
+        for n in self.write { fs::write(d.join(n), "user").unwrap(); }
+        let tmp = d.with_extension("swap");
+        fs::rename(d, &tmp)?; fs::rename(s, d)?; fs::rename(&tmp, s)?; // exchange
+        Ok(())
+    }
+    fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+}
+
+/// RC7 R7-1: a write between unmount and swap must survive, and the row ends LOCAL (the swap is the commit point).
+#[test]
+fn write_between_unmount_and_swap_is_kept_and_row_ends_local() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::new(e.core.cfg.clone(), Arc::new(SwapGate { write: &[".DS_Store", "run.sh"] })).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/.DS_Store")).unwrap(), "user", "a new name is moved into the project");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello", "restored data intact");
+    assert_eq!(fs::read_to_string(e.root.join("p1/run.sh")).unwrap(), "#!/bin/sh\n", "the restored file is not overwritten");
+    let rec: Vec<_> = fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().collect();
+    assert_eq!(rec.len(), 1, "the colliding write is kept in a recovery folder, not deleted");
+    assert!(!e.core.cfg.staging_dir().join("p1.tmp").exists());
+}
+
+/// RC7 R7-1: an EVICTED row over a native folder that holds files only corrects the row; nothing is swapped out or deleted.
+#[test]
+fn evicted_row_over_native_folder_is_corrected_not_swapped() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    fs::remove_file(e.root.join("p1/.devcloud-stub")).unwrap();
+    fs::write(e.root.join("p1/mine.txt"), "edited").unwrap();
+    assert!(!e.core.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", e.core.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/mine.txt")).unwrap(), "edited");
+}

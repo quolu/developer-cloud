@@ -94,11 +94,12 @@ impl OsTransparentGate for MacGate {
             self.shared.projects.lock().unwrap().remove(&name);
             if !done && !umount(dir, true, 10) { return Err(Error::State("umount of stub failed".into())); }
         }
-        // Atomic exchange: the project path is never missing. rmdir then drops the (now empty) old stub dir.
+        // Atomic exchange: the project path is never missing.
         let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
         trace("swap".into());
         if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 { return Err(io(std::io::Error::last_os_error())); }
-        std::fs::remove_dir(staged).map_err(io)
+        // Committed. `staged` is now the old stub dir; Core::hydrate keeps whatever was written into it (a failed rmdir here must not undo the restore).
+        Ok(())
     }
 
     fn is_stub(&self, dir: &Path) -> bool {

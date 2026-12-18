@@ -82,7 +82,12 @@ pub fn primary(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui:
     }).inner
 }
 
-pub fn button(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui::Response { ui.add_enabled(enabled, egui::Button::new(text).min_size(min)) }
+/// Always inside the same enabled-scope as `primary`: egui adds the widget directly when `add_enabled(true)`, so a button that toggles enabled/disabled or
+/// switches between this and `primary` (the selected tab) would change its widget id, and Orca drops the replaced node (RC7 R7-2).
+pub fn button(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui::Response { ui.add_enabled_ui(enabled, |ui| ui.add(egui::Button::new(text).min_size(min))).inner }
+
+/// A plain button with the same stable-id scope (see `button`).
+pub fn plain(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response { ui.add_enabled_ui(enabled, |ui| ui.add(egui::Button::new(text))).inner }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 { let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8; Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b())) }
 

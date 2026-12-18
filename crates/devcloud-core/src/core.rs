@@ -292,6 +292,12 @@ impl Core {
         let row = self.row(project)?;
         if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
+        // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
+        if row.state != State::Local && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) {
+            self.set_state(project, State::Local)?;
+            self.db().touch(project, now())?;
+            return Ok(false);
+        }
         self.remote_up()?;
         self.set_state(project, State::Hydrating)?;
         let staged = staged_path(&self.cfg.staging_dir(), project);
@@ -302,6 +308,8 @@ impl Core {
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
             Ok(m)
         })();
+        // The swap is the commit point: once it happened the folder holds the data, whatever is left at `staged` is the old stub dir.
+        if res.is_ok() { self.salvage_old_stub(project, &dir, &staged); }
         let m = match res {
             Ok(m) => m,
             Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; return Err(e); }
@@ -314,6 +322,23 @@ impl Core {
         d.set_mirror(project, &fp, &m.sha256)?;
         d.touch(project, now())?;
         Ok(true)
+    }
+
+    /// After the swap, `staged` is the old stub dir. Anything written into it between unmount and swap (Finder .DS_Store, an editor) is user data:
+    /// move it into the project, or into <staging>/recovered/<project>-<time> when the name is taken; never delete it. Failures are logged.
+    fn salvage_old_stub(&self, project: &str, dir: &std::path::Path, staged: &std::path::Path) {
+        let Ok(rd) = fs::read_dir(staged) else { return };
+        let mut recovered: Option<PathBuf> = None;
+        for e in rd.flatten() {
+            let to = dir.join(e.file_name());
+            let moved = if to.symlink_metadata().is_err() { fs::rename(e.path(), &to).map(|_| ()) } else {
+                let rec = recovered.get_or_insert_with(|| self.cfg.staging_dir().join("recovered").join(format!("{project}-{}", now()))).clone();
+                fs::create_dir_all(&rec).and_then(|_| fs::rename(e.path(), rec.join(e.file_name())))
+            };
+            if let Err(err) = moved { self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }); }
+        }
+        if let Some(r) = recovered { self.events.emit(Event::Error { project: project.into(), message: format!("files written during the restore were kept in {}", r.display()), code: "io".into() }); }
+        if let Err(err) = fs::remove_dir(staged) { self.events.emit(Event::Error { project: project.into(), message: format!("restore cleanup left {}: {err}", staged.display()), code: "io".into() }); }
     }
 
     /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.

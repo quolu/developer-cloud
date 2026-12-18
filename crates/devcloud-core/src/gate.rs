@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 pub trait OsTransparentGate: Send + Sync {
     fn install_stub(&self, project_dir: &Path) -> Result<()>;
-    /// Replace the stub with the fully staged native folder (same volume, atomic swap where the OS allows).
+    /// Replace the stub with the fully staged native folder (same volume, atomic swap where the OS allows). Ok = the swap happened (the
+    /// commit point): the caller then treats the folder as restored and salvages anything left at `staged_dir`. Err = nothing was swapped.
     fn remove_stub_and_activate_local(&self, project_dir: &Path, staged_dir: &Path) -> Result<()>;
     fn is_stub(&self, project_dir: &Path) -> bool;
     /// After the folder holds the data (and the row is LOCAL): finish what must not hold the project lock hostage or must survive

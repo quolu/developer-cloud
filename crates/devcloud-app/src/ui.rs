@@ -142,7 +142,14 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
     let key = state.with("open");
     let was_open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     ui.data_mut(|d| d.insert_temp(key, r.inner.is_some()));
-    if was_open && r.inner.is_none() && ui.memory(|m| m.focused()).is_none() { combo.request_focus(); }
+    // A pick closes the list one frame later, and the picked item still counts as focused then: remember the pick and hand focus back once it is closed (R7-3)
+    let pk = state.with("picked");
+    if pick.is_some() { ui.data_mut(|d| d.insert_temp(pk, true)); }
+    let picked = ui.data(|d| d.get_temp::<bool>(pk)).unwrap_or(false);
+    if r.inner.is_none() {
+        if picked { ui.data_mut(|d| d.insert_temp(pk, false)); combo.request_focus(); }
+        else if was_open && ui.memory(|m| m.focused()).is_none() { combo.request_focus(); }
+    }
     match pick { Some(p) if p != pref => { be.set_language(&p); true } _ => false }
 }
 
@@ -603,9 +610,9 @@ fn project_buttons(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend, p: &de
     // Evict / Restore go disabled once clicked, which drops the keyboard focus: it moves to the always-enabled Pin button of the same row
     if st.refocus.as_deref() == Some(p.name.as_str()) { pin.request_focus(); st.refocus = None; }
     if pin.clicked() { be.request("pin", if p.pinned { Request::Unpin { project: p.name.clone() } } else { Request::Pin { project: p.name.clone() } }); }
-    if nm("project.evict", fixed(ui, ("row", p.name.as_str(), "evict"), |ui| ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict"))))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
-    if nm("project.restore", fixed(ui, ("row", p.name.as_str(), "restore"), |ui| ui.add_enabled(p.state == "EVICTED" && !working, egui::Button::new(t("project.restore"))))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
-    if let Some(r) = root { if nm("project.open", fixed(ui, ("row", p.name.as_str(), "open"), |ui| ui.add_enabled(matches!(p.state.as_str(), "LOCAL" | "MIRRORING"), egui::Button::new(t("project.open"))))).clicked() { be.open_folder(&r.join(&p.name)); } }
+    if nm("project.evict", fixed(ui, ("row", p.name.as_str(), "evict"), |ui| theme::plain(ui, &t("project.evict"), p.state == "LOCAL" && !working && !p.pinned))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
+    if nm("project.restore", fixed(ui, ("row", p.name.as_str(), "restore"), |ui| theme::plain(ui, &t("project.restore"), p.state == "EVICTED" && !working))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
+    if let Some(r) = root { if nm("project.open", fixed(ui, ("row", p.name.as_str(), "open"), |ui| theme::plain(ui, &t("project.open"), matches!(p.state.as_str(), "LOCAL" | "MIRRORING")))).clicked() { be.open_folder(&r.join(&p.name)); } }
 }
 
 fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
@@ -653,8 +660,8 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let has = be.has_smb_password(&d.smb_server, &d.smb_user);
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
                 ui.horizontal(|ui| {
-                    if fixed(ui, "set-save-pw", |ui| ui.add_enabled(!d.smb_pass.is_empty(), egui::Button::new(t("settings.save_pw")))).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, Msg::Raw(e))) } }
-                    if fixed(ui, "set-del-pw", |ui| ui.add_enabled(has, egui::Button::new(t("settings.delete_pw")))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Raw(e))); } }
+                    if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, Msg::Raw(e))) } }
+                    if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Raw(e))); } }
                 });
             }
             ui.horizontal_wrapped(|ui| {
@@ -991,6 +998,24 @@ mod tests {
         let second = pass_id(&s, &mut st).expect("Test button");
         assert_ne!(first, second, "a returning control is a new node");
         assert_eq!(pass_id(&s, &mut st), Some(second));
+    }
+
+    /// RC7 R7-2: the selected tab is drawn with another style, but it is the same node: its id must not change when the tab switches.
+    #[test]
+    fn header_tab_ids_survive_switching_tabs() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        let tab_ids = |s: &Session, st: &mut UiState| {
+            s.frame(st, &be, vec![]);
+            let mut v: Vec<_> = s.frame(st, &be, vec![]).into_iter().filter(|(_, n)| n.role() == egui::accesskit::Role::Tab).map(|(id, n)| (n.label().unwrap_or_default().to_string(), id)).collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0));
+            v
+        };
+        let first = tab_ids(&s, &mut st);
+        assert_eq!(first.len(), 3);
+        for tab in [Tab::Settings, Tab::Logs, Tab::Dashboard] { st.tab = tab; assert_eq!(tab_ids(&s, &mut st), first, "tab ids changed after switching to another tab"); }
     }
 
     #[test]
