@@ -164,6 +164,13 @@ fn field(ui: &mut egui::Ui, label: String, value: &mut String, password: bool) {
     ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6)));
 }
 
+/// Everything that names the archive destination; a probe result is stale once any of it changes.
+fn wizard_dest(w: &Wizard) -> (bool, String, String, String, String, String) { (w.dest_smb, w.remote.clone(), w.smb_server.clone(), w.smb_share.clone(), w.smb_user.clone(), w.mount_point.clone()) }
+
+fn wizard_dest_filled(w: &Wizard) -> bool {
+    if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() } else { !w.remote.trim().is_empty() }
+}
+
 fn wizard_ready(st: &UiState) -> bool {
     match st.wiz.step { 1 => root_problem(&st.wiz.root).is_none() && !st.wiz.root.trim().is_empty(), 2 => matches!(st.wiz.probe, Some(Ok(()))), _ => true }
 }
@@ -229,6 +236,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             }),
             2 => theme::card(ui, |ui| {
                 ui.label(theme::title(t("wizard.dest_prompt")));
+                let before = wizard_dest(&st.wiz);
                 ui.radio_value(&mut st.wiz.dest_smb, false, t("wizard.dest_folder"));
                 ui.radio_value(&mut st.wiz.dest_smb, true, t("wizard.dest_smb"));
                 if !st.wiz.dest_smb { folder_row(ui, be, &t("common.archive_folder"), &mut st.wiz.remote); } else {
@@ -240,8 +248,9 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     field(ui, t("wizard.mount_folder"), &mut st.wiz.mount_point, false);
                     ui.label(theme::secondary(t("wizard.password_note")));
                 }
+                if wizard_dest(&st.wiz) != before { st.wiz.probe = None; } // a result is only valid for the destination it tested
                 ui.horizontal(|ui| {
-                    if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing).clicked() {
+                    if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing && wizard_dest_filled(&st.wiz)).clicked() {
                         st.wiz.probing = true; st.wiz.probe = None;
                         be.probe(wizard_config(&st.wiz, be));
                     }

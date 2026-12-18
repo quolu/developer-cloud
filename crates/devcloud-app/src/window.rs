@@ -48,7 +48,7 @@ impl Shell {
     fn open_window(&mut self, el: &ActiveEventLoop) {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.focus_window(); return; }
         let icon = winit::window::Icon::from_rgba(crate::tray::icon_rgba_n(crate::tray::IconState::Idle, 64), 64, 64).ok();
-        let attrs = Window::default_attributes().with_title(t("app.name")).with_window_icon(icon).with_inner_size(winit::dpi::LogicalSize::new(800.0, 560.0)).with_min_inner_size(winit::dpi::LogicalSize::new(720.0, 500.0));
+        let attrs = Window::default_attributes().with_title(t("app.name")).with_window_icon(icon).with_inner_size(winit::dpi::LogicalSize::new(880.0, 620.0)).with_min_inner_size(winit::dpi::LogicalSize::new(780.0, 540.0));
         let Ok(window) = el.create_window(attrs).map(Rc::new) else { return };
         let Ok(surface) = softbuffer::Surface::new(&self.sb, window.clone()) else { return };
         let egui_winit = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
