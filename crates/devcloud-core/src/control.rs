@@ -234,7 +234,7 @@ mod transport {
     }
     fn path(d: &Path) -> PathBuf { d.join("control.sock") }
     pub fn bind(d: &Path) -> Result<Listener> {
-        if let Some(m) = super::path_problem(d) { return Err(Error::State(m)); }
+        if super::path_problem(d).is_some() { return Err(Error::Invalid(crate::Problem::SocketPath)); } // coded so the app can say it in the user's language
         let p = path(d);
         let _ = std::fs::remove_file(&p); // stale socket of a dead daemon: the caller holds app.lock
         let l = UnixListener::bind(&p)?;

@@ -146,6 +146,7 @@
  "settings.license": "Licence MIT",
  "settings.mac_scanners_note": "V systému macOS se dotazy z Finderu a Spotlightu filtrují automaticky. macOS aplikacím neumožňuje zjistit, který program se na složku dívá, proto zde není k dispozici seznam programů na pozadí, které se mají ignorovat.",
  "err.secret_store": "K uložení hesla je potřeba úložiště tajemství vašeho systému (Keychain v macOS, Credential Manager ve Windows, Secret Service, například GNOME Keyring nebo KWallet, v Linuxu). Spusťte nebo nainstalujte některé a zkuste to znovu.",
+ "err.socket_path": "Cesta ke složce stavu je pro řídicí soket příliš dlouhá (celá cesta musí mít méně než 104 bajtů). Vyberte kratší složku stavu.",
  "err.fuse_missing": "K přesouvání složek v Linuxu je potřeba fuse3. Nainstalujte fuse3, ujistěte se, že je dostupné /dev/fuse, a zkuste to znovu.",
  "err.state": "Aplikace je v neočekávaném stavu: {detail}",
  "err.config": "Nastavení se nepodařilo použít: {detail}",

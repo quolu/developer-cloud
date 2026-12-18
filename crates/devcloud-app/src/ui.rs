@@ -136,11 +136,17 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
         ui.data_mut(|d| d.insert_temp(state, seen));
         // ui.close(): a pick by keyboard (Enter / Space) does not close the list by itself, only a pointer click does
         // a list that just opened puts the focus on the chosen language, not on its container: Orca drops a container that appears with the focus on it (RC9 K12)
-        let opened = !ui.data(|d| d.get_temp::<bool>(state.with("open"))).unwrap_or(false);
+        // the list node must exist for a frame before it takes the focus: Orca drops the focus event of a node that appears with it (RC10 M2)
+        let age = ui.data(|d| d.get_temp::<u8>(state.with("age"))).unwrap_or(0);
+        let opened = age == 2;
+        // a fresh node id per opening: Orca keeps a vanished node as defunct and ignores a later node under the same id
+        let opens = { let k = state.with("opens"); let n = ui.data(|d| d.get_temp::<u32>(k)).unwrap_or(0) + (age == 0) as u32; ui.data_mut(|d| d.insert_temp(k, n)); n };
+        ui.push_id(opens, |ui| {
         let r = ui.selectable_label(pref.is_empty(), t("settings.language_system"));
         if opened && pref.is_empty() { r.request_focus(); }
         if r.clicked() { pick = Some(String::new()); ui.close(); }
         for (id, name) in i18n::locales() { let r = ui.selectable_label(pref == id, name); if opened && pref == id { r.request_focus(); } if r.clicked() { pick = Some(id.to_string()); ui.close(); } }
+        });
     }));
     let combo = r.response.labelled_by(label);
     // the open list is a focusable container: it is the first Tab stop and needs the picker's name (R7-4)
@@ -154,13 +160,16 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
     let key = state.with("open");
     let was_open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
     ui.data_mut(|d| d.insert_temp(key, r.inner.is_some()));
+    let age_key = state.with("age");
+    let age = ui.data(|d| d.get_temp::<u8>(age_key)).unwrap_or(0);
+    ui.data_mut(|d| d.insert_temp(age_key, if r.inner.is_some() { (age + 1).min(3) } else { 0 }));
     // A pick closes the list one frame later, and the picked item still counts as focused then: remember the pick and hand focus back once it is closed (R7-3)
     let pk = state.with("picked");
     if pick.is_some() { ui.data_mut(|d| d.insert_temp(pk, true)); }
     let picked = ui.data(|d| d.get_temp::<bool>(pk)).unwrap_or(false);
     if r.inner.is_none() {
         if picked { ui.data_mut(|d| d.insert_temp(pk, false)); combo.request_focus(); }
-        else if was_open && ui.memory(|m| m.focused()).is_none() { combo.request_focus(); }
+        else if was_open && (ui.memory(|m| m.focused()).is_none() || ui.input(|i| i.key_pressed(egui::Key::Escape))) { combo.request_focus(); }
     }
     match pick { Some(p) if p != pref => { be.set_language(&p); true } _ => false }
 }
@@ -174,7 +183,7 @@ pub fn localize(code: &str, detail: &str) -> String {
     match code {
         "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
         "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
-        "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
+        "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "socket_path" => t("err.socket_path"), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
         "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"), "secret_store" => t("err.secret_store"),
         _ => tf("err.generic", &d),
     }
@@ -229,7 +238,7 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         if let Some((good, m)) = st.banner.clone() {
             let m = m.text();
             // text wraps inside the card, Dismiss sits under it: a long message never widens the page
-            theme::card(ui, |ui| { let r = ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m); if live_gate(ui.ctx(), "banner") { announce(r); } if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
+            theme::card(ui, |ui| { let go = live_gate(ui.ctx(), "banner"); /* held: empty, so the text appearing later is the announced change */ let r = ui.colored_label(if good { theme::GREEN } else { theme::RED }, if go { m.as_str() } else { "" }); if go { announce(r); } if fixed(ui, "banner-dismiss", |ui| ui.small_button(t("common.dismiss"))).clicked() { st.banner = None; } });
         }
         if !configured { wizard(ui, st, be); } else { match st.tab { Tab::Dashboard => dashboard(ui, st, be), Tab::Settings => settings(ui, st, be), Tab::Logs => logs(ui, st, be) } }
     });
@@ -240,7 +249,7 @@ fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
     st.busy.remove(&n.label);
     match n.label.as_str() {
         "probe" => { let r = if n.ok { Ok(()) } else { Err(Msg::coded(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); st.probe_fresh = true; }
-        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(Msg::coded(&n)); } }
+        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(Msg::coded(&n)); } else if let Some(e) = st.wiz.error.take() { st.banner = Some((false, e)); } } // a failed autostart is shown on the Dashboard once setup succeeded (RC10 M3)
         "save" | "save_restore" => {
             if n.ok { st.root_switch = None; st.draft = None; st.restart_needed = n.message.contains("\"restart_required\":true"); st.banner = Some((true, Msg::Key(if st.restart_needed { "settings.saved_restart" } else { "settings.saved" }))); }
             else if n.code.as_deref() == Some("evicted_projects_exist") {
@@ -326,14 +335,14 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         // fixed ids: the focused Back / Next / Start keeps its focus when the other widgets come and go
         if st.wiz.step > 0 {
             let r = fixed(ui, "wiz-back", |ui| theme::button(ui, &t("common.back"), egui::vec2(104.0, 44.0), true));
-            if r.clicked() { st.focus_pending = r.has_focus(); st.wiz.step -= 1; }
+            if r.clicked() { st.focus_pending = true; st.wiz.step -= 1; }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if st.wiz.step < 3 {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)));
                 // keyboard step change that left no focus (the old button went away or is disabled here): continue at Next
                 if st.focus_pending && wizard_ready(st) && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
-                if r.clicked() { st.focus_pending = r.has_focus(); st.wiz.step += 1; }
+                if r.clicked() { st.focus_pending = true; st.wiz.step += 1; }
             } else {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting));
                 if st.focus_pending && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
@@ -376,8 +385,9 @@ fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 None => (t("wizard.test_first").to_string(), theme::TEXT2), // why Next is disabled
             };
             let say = st.probe_fresh && live_gate(ui.ctx(), "wiz-probe-status");
+            let hold = st.probe_fresh && !say; // held by the gate: empty until it may speak, so the text appearing is the announced change
             if say { st.probe_fresh = false; }
-            fixed(ui, "wiz-probe-status", |ui| { let r = ui.label(egui::RichText::new(text).color(col)); if say { announce(r) } else { r } });
+            fixed(ui, "wiz-probe-status", |ui| { let r = ui.label(egui::RichText::new(if hold { String::new() } else { text }).color(col)); if say { announce(r) } else { r } });
         });
     });
 }
@@ -525,7 +535,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); fixed(ui, "wiz-zstd", |ui| ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19))).labelled_by(l.id); });
                 fixed(ui, "wiz-autostart", |ui| ui.checkbox(&mut st.wiz.autostart, t("common.autostart")));
                 ui.label(theme::secondary(t("wizard.pin_hint")));
-                if let Some(e) = &st.wiz.error { let r = ui.colored_label(theme::RED, e.text()); if live_gate(ui.ctx(), "wiz-error") { announce(r); } }
+                if let Some(e) = &st.wiz.error { let go = live_gate(ui.ctx(), "wiz-error"); let r = ui.colored_label(theme::RED, if go { e.text() } else { String::new() }); if go { announce(r); } }
             }),
         }
     });
@@ -580,7 +590,8 @@ fn main_header(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let r = fixed(ui, ("tab", key), |ui| if on { theme::primary(ui, &t(key), egui::vec2(110.0, 36.0), true) } else { theme::button(ui, &t(key), egui::vec2(110.0, 36.0), true) });
                 if st.focus_pending && tab == Tab::Dashboard && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
                 note_pick(st, &r, !on);
-                if tab_role(r, on).clicked() { st.tab = tab; }
+                let rr = tab_role(r, on);
+                if rr.clicked() { st.tab = tab; rr.request_focus(); } // a click or AX press leaves no focus on the clicked tab otherwise (RC10 M4)
             }
         };
         let pill = |ui: &mut egui::Ui| {
@@ -739,7 +750,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     match stored { Err(_) => { st.probe_result = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
                 }
                 if st.busy.contains("probe") { fixed(ui, "set-probe-spin", |ui| ui.spinner()); }
-                if let Some(res) = &st.probe_result { let say = st.probe_fresh && live_gate(ui.ctx(), "set-probe-status"); if say { st.probe_fresh = false; } fixed(ui, "set-probe-status", |ui| { let r = match res { Ok(()) => ui.colored_label(theme::GREEN, t("common.connected")), Err(e) => ui.colored_label(theme::RED, tf("common.failed", &[("error", e.text().as_str())])) }; if say { announce(r); } }); }
+                if let Some(res) = &st.probe_result { let say = st.probe_fresh && live_gate(ui.ctx(), "set-probe-status"); let hold = st.probe_fresh && !say; if say { st.probe_fresh = false; } fixed(ui, "set-probe-status", |ui| { let (txt, col) = match res { Ok(()) => (t("common.connected").to_string(), theme::GREEN), Err(e) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED) }; let r = ui.colored_label(col, if hold { String::new() } else { txt }); if say { announce(r); } }); }
             });
         });
         theme::card(ui, |ui| {
@@ -1229,6 +1240,37 @@ mod tests {
         assert_eq!(speaking(&s.frame(&mut st, &be, vec![])), 1, "one starts now");
         let later: usize = (0..8).map(|_| speaking(&s.frame(&mut st, &be, vec![]))).sum();
         assert!(later >= 2, "the other follows after 0.2 s (banner stays live, the result is live for its frame)");
+    }
+
+    /// RC10 M1: a message held by the gate is not drawn yet, so its later appearance is a text change the screen reader speaks.
+    #[test]
+    fn held_message_appears_as_a_text_change() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        st.tab = Tab::Settings;
+        s.frame(&mut st, &be, vec![]);
+        st.banner = Some((true, Msg::Key("settings.saved"))); st.probe_result = Some(Ok(())); st.probe_fresh = true;
+        let seen = |n: &[(egui::accesskit::NodeId, egui::accesskit::Node)]| [t("settings.saved"), t("common.connected")].iter().filter(|w| n.iter().any(|(_, x)| x.label().or(x.value()) == Some(w.as_ref()))).count();
+        assert_eq!(seen(&s.frame(&mut st, &be, vec![])), 1, "only the one that may speak is drawn");
+        let mut both = false;
+        for _ in 0..8 { both |= seen(&s.frame(&mut st, &be, vec![])) == 2; }
+        assert!(both, "the held one is drawn once the gate opens");
+    }
+
+    /// RC10 M3 / M5: a failed autostart survives into the Dashboard banner; the socket-path code has its own sentence.
+    #[test]
+    fn autostart_error_moves_to_the_banner_and_socket_path_is_localized() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = Fake::default();
+        let mut st = UiState::new();
+        st.wiz.error = Some(Msg::Raw("autostart failed".into()));
+        absorb(&mut st, &be, Notice { label: "setup".into(), ok: true, code: None, message: String::new() });
+        assert!(st.wiz.error.is_none());
+        assert_eq!(st.banner.as_ref().map(|b| (b.0, b.1.text())), Some((false, "autostart failed".to_string())));
+        assert_eq!(localize("socket_path", ""), t("err.socket_path"));
     }
 
     /// RC9 K13: a visibly disabled button is disabled for assistive technology too.

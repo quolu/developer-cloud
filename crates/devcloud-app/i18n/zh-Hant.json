@@ -146,6 +146,7 @@
  "settings.license": "MIT 授權",
  "settings.mac_scanners_note": "在 macOS 上，Finder 和 Spotlight 的存取會被自動過濾。macOS 不允許應用程式得知是哪個程式在檢視資料夾，因此這裡無法提供要忽略的背景程式清單。",
  "err.secret_store": "儲存密碼需要系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 上的 GNOME Keyring 或 KWallet 等 Secret Service）。請啟動或安裝後再試一次。",
+ "err.socket_path": "狀態資料夾的路徑太長，無法建立控制通訊端（整個路徑必須少於 104 位元組）。請選擇較短的狀態資料夾。",
  "err.fuse_missing": "在 Linux 上移動資料夾需要 fuse3。請安裝 fuse3 並確認 /dev/fuse 可用，然後再試一次。",
  "err.state": "應用程式處於非預期的狀態：{detail}",
  "err.config": "無法使用這些設定：{detail}",

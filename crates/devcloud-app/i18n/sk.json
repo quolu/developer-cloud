@@ -146,6 +146,7 @@
  "settings.license": "Licencia MIT",
  "settings.mac_scanners_note": "V systéme macOS sa vyhľadávania Finderu a Spotlightu filtrujú automaticky. macOS aplikáciám nedovoľuje zistiť, ktorý program sleduje priečinok, preto tu zoznam programov na pozadí, ktoré sa majú ignorovať, nie je k dispozícii.",
  "err.secret_store": "Uloženie hesla vyžaduje úložisko tajomstiev vášho systému (Keychain v macOS, Credential Manager vo Windows, Secret Service ako GNOME Keyring alebo KWallet v Linuxe). Spustite alebo nainštalujte niektoré a skúste to znova.",
+ "err.socket_path": "Cesta k priečinku stavu je pre riadiaci soket príliš dlhá (celá cesta musí mať menej ako 104 bajtov). Vyberte kratší priečinok stavu.",
  "err.fuse_missing": "Presúvanie priečinkov v Linuxe vyžaduje fuse3. Nainštalujte fuse3, uistite sa, že je dostupné /dev/fuse, a skúste to znova.",
  "err.state": "Aplikácia je v neočakávanom stave: {detail}",
  "err.config": "Nastavenia sa nepodarilo použiť: {detail}",

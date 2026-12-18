@@ -146,6 +146,7 @@
  "settings.license": "MIT-licentie",
  "settings.mac_scanners_note": "Op macOS worden zoekopdrachten van Finder en Spotlight automatisch gefilterd. macOS laat apps niet zien welk programma naar een map kijkt, dus een lijst met achtergrondprogramma's om te negeren is hier niet beschikbaar.",
  "err.secret_store": "Het opslaan van het wachtwoord vereist de beveiligde opslag van je systeem (Sleutelhanger op macOS, Referentiebeheer op Windows, een Secret Service zoals GNOME Keyring of KWallet op Linux). Start of installeer er een en probeer het opnieuw.",
+ "err.socket_path": "Het pad van de statusmap is te lang voor de besturingssocket (het hele pad moet onder 104 bytes blijven). Kies een kortere statusmap.",
  "err.fuse_missing": "Voor het verplaatsen van mappen op Linux is fuse3 nodig. Installeer fuse3, zorg dat /dev/fuse beschikbaar is en probeer het opnieuw.",
  "err.state": "De app verkeert in een onverwachte toestand: {detail}",
  "err.config": "De instellingen konden niet worden gebruikt: {detail}",

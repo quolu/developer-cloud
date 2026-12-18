@@ -146,6 +146,7 @@
  "settings.license": "Licenza MIT",
  "settings.mac_scanners_note": "Su macOS le ricerche di Finder e Spotlight vengono filtrate automaticamente. macOS non permette alle app di sapere quale programma sta guardando una cartella, quindi qui non è disponibile un elenco di programmi in background da ignorare.",
  "err.secret_store": "Per salvare la password serve l'archivio dei segreti del sistema (Portachiavi su macOS, Gestione credenziali su Windows, un Secret Service come GNOME Keyring o KWallet su Linux). Avvialo o installalo, quindi riprova.",
+ "err.socket_path": "Il percorso della cartella di stato è troppo lungo per il socket di controllo (l'intero percorso deve essere inferiore a 104 byte). Scegli una cartella di stato più corta.",
  "err.fuse_missing": "Per spostare le cartelle su Linux serve fuse3. Installa fuse3 e assicurati che /dev/fuse sia disponibile, quindi riprova.",
  "err.state": "L'app si trova in uno stato imprevisto: {detail}",
  "err.config": "Non è stato possibile usare le impostazioni: {detail}",

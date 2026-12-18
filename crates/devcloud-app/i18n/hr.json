@@ -146,6 +146,7 @@
  "settings.license": "MIT licenca",
  "settings.mac_scanners_note": "Na macOS-u se pretraživanja Findera i Spotlighta filtriraju automatski. macOS ne dopušta aplikacijama da vide koji program gleda mapu, pa popis pozadinskih programa koje treba zanemariti ovdje nije dostupan.",
  "err.secret_store": "Za spremanje lozinke potrebna je pohrana tajni vašeg sustava (Keychain na macOS-u, Credential Manager na Windowsima, Secret Service poput GNOME Keyringa ili KWalleta na Linuxu). Pokrenite je ili instalirajte i pokušajte ponovno.",
+ "err.socket_path": "Putanja mape stanja predugačka je za kontrolni utikač (cijela putanja mora biti kraća od 104 bajta). Odaberite kraću mapu stanja.",
  "err.fuse_missing": "Za premještanje mapa na Linuxu potreban je fuse3. Instalirajte fuse3, provjerite je li /dev/fuse dostupan i pokušajte ponovno.",
  "err.state": "Aplikacija je u neočekivanom stanju: {detail}",
  "err.config": "Postavke se nisu mogle upotrijebiti: {detail}",
