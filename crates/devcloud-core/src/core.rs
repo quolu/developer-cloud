@@ -111,7 +111,9 @@ impl Core {
             *self.sizes.lock().unwrap() = Some((std::time::Instant::now(), freed, remote));
         }
         let (freed_bytes, remote_bytes) = self.sizes.lock().unwrap().map_or((0, 0), |s| (s.1, s.2));
-        let projects = rows.into_iter().map(|r| ProjectInfo { name: r.name, state: r.state.as_str().into(), last_active: r.last_active, pinned: r.pinned }).collect();
+        // a folder pinned in config.toml is protected by the guard, so it shows as pinned too
+        let guard = self.guard.read().unwrap();
+        let projects = rows.into_iter().map(|r| ProjectInfo { pinned: r.pinned || guard.pins.contains(&r.name), name: r.name, state: r.state.as_str().into(), last_active: r.last_active }).collect();
         Ok(Snapshot { state: self.daemon_state(), paused: self.paused(), freed_bytes, remote_bytes, projects })
     }
 

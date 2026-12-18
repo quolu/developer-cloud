@@ -81,14 +81,14 @@ pub fn discover_config() -> Option<PathBuf> { [default_config_path(), legacy_con
 impl Config {
     /// Refuses settings that would archive a folder into itself, or manage a whole home/root folder.
     pub fn validate(&self) -> Result<(), crate::Error> {
-        let bad = |m: &str| Err(crate::Error::Config(m.into()));
-        if self.developer_root.as_os_str().is_empty() || self.remote_root.as_os_str().is_empty() || self.state_dir.as_os_str().is_empty() { return bad("developer_root, remote_root and state_dir are required"); }
+        let bad = |p: crate::Problem| Err(crate::Error::Invalid(p));
+        if self.developer_root.as_os_str().is_empty() || self.remote_root.as_os_str().is_empty() || self.state_dir.as_os_str().is_empty() { return bad(crate::Problem::RootsRequired); }
         let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let (d, r) = (canon(&self.developer_root), canon(&self.remote_root));
-        if d.parent().is_none() || home().map_or(false, |h| canon(&h) == d) { return bad("developer_root must not be a filesystem root or your home folder"); }
-        if d.starts_with(&r) || r.starts_with(&d) { return bad("developer_root and remote_root must be separate folders (neither inside the other)"); }
-        if self.idle_secs == 0 { return bad("idle_secs must be above 0"); }
-        if !(1..=22).contains(&self.zstd_level) { return bad("zstd_level must be 1..=22"); }
+        if d.parent().is_none() || home().map_or(false, |h| canon(&h) == d) { return bad(crate::Problem::RootIsHome); }
+        if d.starts_with(&r) || r.starts_with(&d) { return bad(crate::Problem::RootsOverlap); }
+        if self.idle_secs == 0 { return bad(crate::Problem::IdleZero); }
+        if !(1..=22).contains(&self.zstd_level) { return bad(crate::Problem::ZstdRange); }
         Ok(())
     }
 

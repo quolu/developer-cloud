@@ -37,7 +37,7 @@ pub fn ensure(m: &MountConfig) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     {
-        let mp = m.mountpoint.as_ref().ok_or_else(|| Error::Config("mount.mountpoint is required on macOS".into()))?;
+        let mp = m.mountpoint.as_ref().ok_or_else(|| Error::Invalid(crate::Problem::MountpointRequired))?;
         std::fs::create_dir_all(mp)?;
         return mount_smbfs(&m.share_url, mp);
     }
@@ -51,7 +51,7 @@ pub fn ensure(m: &MountConfig) -> Result<()> {
 fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
     use std::{io::Write, process::Stdio};
     let unc = url.replacen("smb:", "", 1);
-    let (user, host) = unc.trim_start_matches('/').split_once('@').and_then(|(u, r)| Some((u, r.split('/').next()?))).ok_or_else(|| Error::Config("mount.share_url needs smb://user@host/share".into()))?;
+    let (user, host) = unc.trim_start_matches('/').split_once('@').and_then(|(u, r)| Some((u, r.split('/').next()?))).ok_or_else(|| Error::Invalid(crate::Problem::ShareUrlInvalid))?;
     // The desktop app stores a generic password (service devcloud-smb:<host>); v1 installs keep an internet password: try both.
     let mut pw = Command::new("security").args(["find-generic-password", "-w", "-a", user, "-s", &format!("devcloud-smb:{host}")]).output()?;
     if !pw.status.success() { pw = Command::new("security").args(["find-internet-password", "-w", "-a", user, "-s", host, "-r", "smb "]).output()?; }

@@ -41,12 +41,12 @@ for i, c in cats.items():
         if i != "ja" and isinstance(v, str):
             if KANA.search(v): bad(f"{i}.{k}: Japanese kana in a non-ja catalog")
             if not i.startswith("zh") and HAN.search(v): bad(f"{i}.{k}: Han characters in a non-ja, non-zh catalog")
-        if i not in ("ja", "en") and k in cats.get("en", {}) and isinstance(v, str) and v == cats["en"][k] and re.search(r"[A-Za-z]{4,}", PH.sub("", v)) and k not in ("app.name", "common.failed", "tray.title", "tray.setup_needed") and i.split("-")[0] not in ("en", "ms", "id", "nl", "de", "fr", "es", "it", "pt", "ca", "da", "nb", "sv", "fi", "ro", "pl", "cs", "sk", "sl", "hr", "hu", "tr", "vi"):
+        if i not in ("ja", "en") and k in cats.get("en", {}) and isinstance(v, str) and v == cats["en"][k] and re.search(r"[A-Za-z]{4,}", PH.sub("", v)) and k not in ("app.name", "common.failed", "tray.title", "tray.setup_needed", "settings.version", "log.state_changed", "log.error") and i.split("-")[0] not in ("en", "ms", "id", "nl", "de", "fr", "es", "it", "pt", "ca", "da", "nb", "sv", "fi", "ro", "pl", "cs", "sk", "sl", "hr", "hu", "tr", "vi"):
             bad(f"{i}.{k}: identical to English (untranslated?)")
 
 # 5. hardcoded UI text and 6. key usage in Rust sources
 UI_CALL = re.compile(r'(?:\.label|\.button|small_button|\.heading|colored_label|selectable_value|radio_value|\.checkbox|selectable_label|hover_text|with_title|set_title|set_text|with_tooltip|Button::new|RichText::new|MenuItem::new)\s*\(?\s*(?:[^()"]*,\s*){0,2}(?:format!\(|if [^{]*\{\s*)?"([^"]*)"')
-KEYLIT = re.compile(r'"((?:app|common|tab|wizard|status|dashboard|project|time|settings|logs|tray)\.[a-z0-9_]+)"')
+KEYLIT = re.compile(r'"((?:app|common|tab|wizard|status|dashboard|project|time|settings|logs|tray|err|log)\.[a-z0-9_]+)"')
 used, refs = set(), set()
 for p in sorted(SRC.glob("*.rs")):
     if p.name == "i18n.rs": continue

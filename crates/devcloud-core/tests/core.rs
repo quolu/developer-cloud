@@ -241,3 +241,13 @@ fn evicting_with_intact_aside_body_restores_local_dir() {
     assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
     assert!(!aside.exists());
 }
+
+#[test]
+fn config_pins_show_as_pinned_in_the_snapshot() {
+    let e = env(&["p1"]);
+    fs::create_dir_all(e.root.join("p1")).unwrap();
+    fs::create_dir_all(e.root.join("p2")).unwrap();
+    let s = e.core.snapshot().unwrap();
+    let pinned = |n: &str| s.projects.iter().find(|p| p.name == n).map(|p| p.pinned);
+    assert_eq!((pinned("p1"), pinned("p2")), (Some(true), Some(false)));
+}

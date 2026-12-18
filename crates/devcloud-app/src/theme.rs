@@ -80,17 +80,23 @@ pub fn primary(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui:
 
 pub fn button(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui::Response { ui.add_enabled(enabled, egui::Button::new(text).min_size(min)) }
 
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 { let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8; Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b())) }
+
+/// (opaque fill, text) of a badge: the fill is solid, so the contrast is the same on a card and on a striped row.
+pub fn badge_colors(col: Color32) -> (Color32, Color32) { (mix(CARD, col, 0.22), mix(col, Color32::WHITE, 0.45)) }
+
 /// Rounded tinted label: the colour carries the state, the word says it too.
 pub fn badge(ui: &mut egui::Ui, text: &str, col: Color32) {
     // The "●" of the catalog text is painted: egui's built-in fonts have no such glyph.
     let (dot, word) = match text.strip_prefix("● ") { Some(w) => (true, w), None => (false, text) };
-    egui::Frame::new().fill(col.gamma_multiply(0.2)).corner_radius(12).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
+    let (fill, fg) = badge_colors(col);
+    egui::Frame::new().fill(fill).corner_radius(12).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let dot_ui = |ui: &mut egui::Ui| { let (r, _) = ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover()); ui.painter().circle_filled(r.center(), 4.5, col); };
             let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft; // the dot stays on the left of the word either way
             if dot && !rtl { dot_ui(ui); }
-            ui.label(RichText::new(word).color(col).strong());
+            ui.label(RichText::new(word).color(fg).strong());
             if dot && rtl { dot_ui(ui); }
         });
     });
@@ -116,8 +122,21 @@ mod tests {
     fn ratio(a: Color32, b: Color32) -> f32 { let (x, y) = (lum(a), lum(b)); (x.max(y) + 0.05) / (x.min(y) + 0.05) }
 
     #[test]
+    fn every_badge_meets_aa_on_cards_and_striped_rows() {
+        let stripe = Color32::from_rgb(32, 38, 51);
+        for (col, name) in [(GREEN, "online"), (AMBER, "paused"), (RED, "offline"), (SKY, "archive"), (VIOLET, "pinned")] {
+            let (fill, fg) = badge_colors(col);
+            assert_eq!(fill.a(), 255, "{name}: opaque fill");
+            for (bg, on) in [(CARD, "card"), (stripe, "stripe")] {
+                let shown = if fill.a() == 255 { fill } else { mix(bg, fill, fill.a() as f32 / 255.0) };
+                assert!(ratio(fg, shown) >= 4.5, "{name} on {on}: {:.2}", ratio(fg, shown));
+            }
+        }
+    }
+
+    #[test]
     fn palette_meets_wcag_aa() {
-        for (fg, bg, name) in [(TEXT, BG, "text/bg"), (TEXT, CARD, "text/card"), (TEXT2, CARD, "secondary/card"), (TEXT2, BG, "secondary/bg"), (Color32::WHITE, BLUE, "cta"), (GREEN, CARD, "online"), (AMBER, CARD, "paused"), (RED, CARD, "offline"), (SKY, CARD, "archive"), (VIOLET, CARD, "pinned"), (CALLOUT_TEXT, CALLOUT_FILL, "callout"), (TEXT, INPUT, "input")] {
+        for (fg, bg, name) in [(TEXT, BG, "text/bg"), (TEXT, CARD, "text/card"), (TEXT2, CARD, "secondary/card"), (TEXT2, BG, "secondary/bg"), (Color32::WHITE, BLUE, "cta"), (CALLOUT_TEXT, CALLOUT_FILL, "callout"), (TEXT, INPUT, "input")] {
             assert!(ratio(fg, bg) >= 4.5, "{name}: {:.2}", ratio(fg, bg));
         }
     }
