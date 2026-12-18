@@ -1,4 +1,6 @@
 //! Tray / menu bar icon. Linux: pure-Rust StatusNotifierItem over D-Bus (ksni, no GTK). macOS/Windows: tray-icon. The icon is drawn in code (no image assets).
+use crate::i18n::t;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum IconState { Idle, Paused, Offline, Setup }
 
@@ -65,11 +67,11 @@ mod linux {
         fn activate(&mut self, _x: i32, _y: i32) { (self.cb)(TrayCmd::Show) }
         fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
             use ksni::menu::StandardItem;
-            let mut m: Vec<ksni::MenuItem<Self>> = vec![StandardItem { label: "Open Dashboard".into(), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Show)), ..Default::default() }.into()];
+            let mut m: Vec<ksni::MenuItem<Self>> = vec![StandardItem { label: t("tray.open"), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Show)), ..Default::default() }.into()];
             for l in &self.s.lines { m.push(StandardItem { label: l.clone(), enabled: false, ..Default::default() }.into()); }
             m.push(ksni::MenuItem::Separator);
-            m.push(StandardItem { label: if self.s.paused { "Resume eviction".into() } else { "Pause eviction".into() }, activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::TogglePause)), ..Default::default() }.into());
-            m.push(StandardItem { label: "Quit".into(), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Quit)), ..Default::default() }.into());
+            m.push(StandardItem { label: t(if self.s.paused { "tray.resume" } else { "tray.pause" }), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::TogglePause)), ..Default::default() }.into());
+            m.push(StandardItem { label: t("tray.quit"), activate: Box::new(|t: &mut Self| (t.cb)(TrayCmd::Quit)), ..Default::default() }.into());
             m
         }
     }
@@ -77,7 +79,7 @@ mod linux {
     pub struct Inner { h: Arc<Mutex<Option<Handle<Dc>>>>, last: Arc<Mutex<TrayStatus>> }
     impl Inner {
         pub fn new(cb: Arc<dyn Fn(TrayCmd) + Send + Sync>) -> Option<Inner> {
-            let first = TrayStatus { icon: IconState::Setup, title: "Developer Cloud".into(), lines: vec![], paused: false };
+            let first = TrayStatus { icon: IconState::Setup, title: t("app.name"), lines: vec![], paused: false };
             let (h, last) = (Arc::new(Mutex::new(None)), Arc::new(Mutex::new(first.clone())));
             // A desktop without a StatusNotifier host (minimal WM) must not break the app: keep retrying quietly.
             let (h2, last2) = (h.clone(), last.clone());
@@ -104,26 +106,28 @@ mod desktop {
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
     use tray_icon::{Icon, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-    pub struct Inner { icon: TrayIcon, pause: MenuItem, status: MenuItem }
+    pub struct Inner { icon: TrayIcon, open: MenuItem, pause: MenuItem, status: MenuItem, quit: MenuItem }
     impl Inner {
         /// Must run on the main thread after the event loop started (macOS NSStatusItem rule).
         pub fn new(cb: Arc<dyn Fn(TrayCmd) + Send + Sync>) -> Option<Inner> {
             let menu = Menu::new();
-            let (open, status, pause, quit) = (MenuItem::new("Open Dashboard", true, None), MenuItem::new("Starting…", false, None), MenuItem::new("Pause eviction", true, None), MenuItem::new("Quit", true, None));
+            let (open, status, pause, quit) = (MenuItem::new(t("tray.open"), true, None), MenuItem::new(t("tray.starting"), false, None), MenuItem::new(t("tray.pause"), true, None), MenuItem::new(t("tray.quit"), true, None));
             menu.append_items(&[&open, &status, &PredefinedMenuItem::separator(), &pause, &quit]).ok()?;
             let ids = (open.id().clone(), pause.id().clone(), quit.id().clone());
             let c = cb.clone();
             MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| { if e.id == ids.0 { c(TrayCmd::Show) } else if e.id == ids.1 { c(TrayCmd::TogglePause) } else if e.id == ids.2 { c(TrayCmd::Quit) } })));
             let c = cb.clone();
             TrayIconEvent::set_event_handler(Some(move |e: TrayIconEvent| { if let TrayIconEvent::Click { button: tray_icon::MouseButton::Left, button_state: tray_icon::MouseButtonState::Up, .. } = e { c(TrayCmd::Show) } }));
-            let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip("Developer Cloud").with_icon(Icon::from_rgba(icon_rgba(IconState::Setup), 32, 32).ok()?).build().ok()?;
-            Some(Inner { icon, pause, status })
+            let icon = TrayIconBuilder::new().with_menu(Box::new(menu)).with_tooltip(t("app.name")).with_icon(Icon::from_rgba(icon_rgba(IconState::Setup), 32, 32).ok()?).build().ok()?;
+            Some(Inner { icon, open, pause, status, quit })
         }
         pub fn set(&self, s: &TrayStatus) {
             let _ = self.icon.set_icon(Icon::from_rgba(icon_rgba(s.icon), 32, 32).ok());
             let _ = self.icon.set_tooltip(Some(format!("{}\n{}", s.title, s.lines.join("\n"))));
             self.status.set_text(s.lines.first().cloned().unwrap_or_else(|| s.title.clone()));
-            self.pause.set_text(if s.paused { "Resume eviction" } else { "Pause eviction" });
+            self.pause.set_text(t(if s.paused { "tray.resume" } else { "tray.pause" }));
+            self.open.set_text(t("tray.open"));
+            self.quit.set_text(t("tray.quit"));
         }
     }
 }

@@ -9,7 +9,7 @@ fn env(pins: &[&str]) -> Env {
     let t = tempfile::tempdir().unwrap();
     let (root, remote, st) = (t.path().join("Developer"), t.path().join("share"), t.path().join("state"));
     for d in [&root, &remote] { fs::create_dir_all(d).unwrap(); }
-    let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: st, idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: pins.iter().map(|s| s.to_string()).collect() };
+    let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: st, idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: pins.iter().map(|s| s.to_string()).collect(), language: String::new() };
     Env { core: Arc::new(Core::new(cfg, Arc::new(MarkerGate)).unwrap()), _t: t, root, remote }
 }
 

@@ -1,5 +1,7 @@
 //! The on-demand window: winit + egui + CPU rasteriser (softbuffer). The window exists only while open; closing it destroys it, the tray keeps the app resident.
 use crate::app::AppBackend;
+use crate::fonts;
+use crate::i18n::{self, t};
 use crate::tray::{Tray, TrayCmd, TrayStatus};
 use crate::ui::{self, UiState};
 use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
@@ -12,7 +14,7 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy, OwnedDisplayHandle};
 use winit::window::{Window, WindowId};
 
-pub enum UserEvent { Show, Quit, TogglePause, Wake, Status(TrayStatus) }
+pub enum UserEvent { Show, Quit, TogglePause, Wake, LanguageChanged, Status(TrayStatus) }
 
 /// Field order matters: egui_winit, surface, then window (Wayland clipboard crashes otherwise).
 struct Win { egui_winit: egui_winit::State, surface: softbuffer::Surface<OwnedDisplayHandle, Rc<Window>>, window: Rc<Window> }
@@ -28,6 +30,8 @@ struct Shell {
     proxy: EventLoopProxy<UserEvent>,
     show_on_start: bool,
     next_wake: Instant,
+    /// (locale, all scripts) the egui fonts were last built for.
+    fonts: Option<(String, bool)>,
 }
 
 pub fn run(backend: Arc<AppBackend>, show_on_start: bool) -> Result<(), String> {
@@ -36,14 +40,14 @@ pub fn run(backend: Arc<AppBackend>, show_on_start: bool) -> Result<(), String> 
     backend.set_proxy(proxy.clone());
     let sb = softbuffer::Context::new(el.owned_display_handle()).map_err(|e| format!("softbuffer: {e}"))?;
     let ctx = egui::Context::default();
-    let mut shell = Shell { ctx, sb, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), ui: UiState::new(), win: None, tray: None, backend, proxy, show_on_start, next_wake: Instant::now() };
+    let mut shell = Shell { ctx, sb, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), ui: UiState::new(), win: None, tray: None, backend, proxy, show_on_start, next_wake: Instant::now(), fonts: None };
     el.run_app(&mut shell).map_err(|e| format!("event loop: {e}"))
 }
 
 impl Shell {
     fn open_window(&mut self, el: &ActiveEventLoop) {
         if let Some(w) = &self.win { w.window.set_visible(true); w.window.focus_window(); return; }
-        let attrs = Window::default_attributes().with_title("Developer Cloud").with_inner_size(winit::dpi::LogicalSize::new(940.0, 640.0));
+        let attrs = Window::default_attributes().with_title(t("app.name")).with_inner_size(winit::dpi::LogicalSize::new(940.0, 640.0));
         let Ok(window) = el.create_window(attrs).map(Rc::new) else { return };
         let Ok(surface) = softbuffer::Surface::new(&self.sb, window.clone()) else { return };
         let egui_winit = egui_winit::State::new(self.ctx.clone(), egui::ViewportId::ROOT, &window, Some(window.scale_factor() as f32), None, None);
@@ -56,6 +60,8 @@ impl Shell {
         let size = w.window.inner_size();
         let (Some(wd), Some(ht)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else { return };
         if w.surface.resize(wd, ht).is_err() { return; }
+        let want = (i18n::current().to_string(), self.ui.wants_all_scripts(self.backend.is_configured()));
+        if self.fonts.as_ref() != Some(&want) { fonts::install(&self.ctx, &want.0, want.1); self.fonts = Some(want); w.window.request_redraw(); }
         let input = w.egui_winit.take_egui_input(&w.window);
         let (st, be) = (&mut self.ui, &*self.backend);
         let out = self.ctx.run_ui(input, |ui| ui::draw(ui, st, be));
@@ -86,6 +92,10 @@ impl ApplicationHandler<UserEvent> for Shell {
             UserEvent::Show => self.open_window(el),
             UserEvent::Quit => { self.backend.shutdown(); el.exit(); }
             UserEvent::TogglePause => self.backend.toggle_pause(),
+            UserEvent::LanguageChanged => {
+                if let Some(t) = &self.tray { t.set(&self.backend.tray_status()); }
+                if let Some(w) = &self.win { w.window.set_title(&t("app.name")); w.window.request_redraw(); }
+            }
             UserEvent::Wake => { if let Some(w) = &self.win { w.window.request_redraw(); } }
             UserEvent::Status(s) => { if let Some(t) = &self.tray { t.set(&s); } if let Some(w) = &self.win { w.window.request_redraw(); } }
         }

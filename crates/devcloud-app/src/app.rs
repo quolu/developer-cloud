@@ -1,4 +1,5 @@
 //! Glue: the engine (devcloud-core + OS gate) behind the UI's Backend trait, the tray status pump, and first-run setup.
+use crate::i18n::{self, t, tf};
 use crate::p6;
 use crate::tray::{IconState, TrayStatus};
 use crate::ui::{Backend, Notice};
@@ -57,9 +58,12 @@ impl AppBackend {
         let (sh, path) = (self.sh.clone(), self.config_path.clone());
         std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path) {
             Ok(e) => sh.set_engine(e),
-            Err(e) => sh.push(Notice { label: "start".into(), ok: false, code: None, message: format!("Could not start: {e}") }),
+            Err(e) => sh.push(Notice { label: "start".into(), ok: false, code: None, message: tf("app.start_failed", &[("error", &e.to_string())]) }),
         });
     }
+
+    /// The tray text in the current language (the window shell calls this right after a language switch).
+    pub fn tray_status(&self) -> TrayStatus { status(&self.sh) }
 
     pub fn shutdown(&self) { if let Some(e) = self.sh.engine() { e.handle(Request::Shutdown); } }
 
@@ -70,11 +74,11 @@ impl AppBackend {
 
 fn status(sh: &Shared) -> TrayStatus {
     match &*sh.snap.lock().unwrap() {
-        None => TrayStatus { icon: IconState::Setup, title: "Developer Cloud: setup needed".into(), lines: vec![], paused: false },
+        None => TrayStatus { icon: IconState::Setup, title: t("tray.setup_needed"), lines: vec![], paused: false },
         Some(s) => {
             let ev = s.projects.iter().filter(|p| p.state == "EVICTED").count();
-            let (icon, word) = match s.state { DaemonState::Online => (IconState::Idle, "Online"), DaemonState::Offline => (IconState::Offline, "Offline"), DaemonState::Paused => (IconState::Paused, "Paused") };
-            TrayStatus { icon, title: format!("Developer Cloud: {word}"), lines: vec![format!("{} freed on this disk", gib(s.freed_bytes)), format!("{ev} on archive, {} local", s.projects.len() - ev)], paused: s.paused }
+            let (icon, word) = match s.state { DaemonState::Online => (IconState::Idle, t("status.online")), DaemonState::Offline => (IconState::Offline, t("status.offline")), DaemonState::Paused => (IconState::Paused, t("status.paused")) };
+            TrayStatus { icon, title: tf("tray.title", &[("state", &word)]), lines: vec![tf("tray.freed", &[("size", &gib(s.freed_bytes))]), tf("tray.counts", &[("evicted", &ev.to_string()), ("local", &(s.projects.len() - ev).to_string())])], paused: s.paused }
         }
     }
 }
@@ -116,18 +120,18 @@ impl Backend for AppBackend {
         let (sh, path) = (self.sh.clone(), self.config_path.clone());
         std::thread::spawn(move || {
             let done = |ok: bool, m: String| sh.push(Notice { label: "setup".into(), ok, code: None, message: m });
-            let Some(sd) = default_state_dir() else { return done(false, "cannot find a per-user data folder".into()) };
+            let Some(sd) = default_state_dir() else { return done(false, t("app.no_data_dir")) };
             cfg.state_dir = sd;
             if let Err(e) = cfg.validate() { return done(false, e.to_string()); }
             if let (Some(pw), Some(m)) = (&smb_password, &cfg.mount) {
                 let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.to_string(), rest.split('/').next().unwrap_or("").to_string()));
-                let Some((user, host)) = r else { return done(false, "share address is incomplete".into()) };
+                let Some((user, host)) = r else { return done(false, t("app.share_incomplete")) };
                 if let Err(e) = p6::store_smb_password(&host, &user, pw) { return done(false, e); }
             }
             if let Err(e) = cfg.save_atomic(&path) { return done(false, e.to_string()); }
             match devcloud_runtime::start_engine(cfg, path) {
                 Ok(e) => { sh.set_engine(e); done(true, String::new()) }
-                Err(e) => done(false, format!("Could not start: {e}")),
+                Err(e) => done(false, tf("app.start_failed", &[("error", &e.to_string())])),
             }
         });
     }
@@ -140,6 +144,15 @@ impl Backend for AppBackend {
     fn has_smb_password(&self, s: &str, u: &str) -> bool { p6::has_smb_password(s, u) }
     fn store_smb_password(&self, s: &str, u: &str, pw: &str) -> Result<(), String> { p6::store_smb_password(s, u, pw) }
     fn delete_smb_password(&self, s: &str, u: &str) -> Result<(), String> { p6::delete_smb_password(s, u) }
+    fn set_language(&self, pref: &str) {
+        i18n::set_language(pref);
+        if let Some(e) = self.sh.engine() {
+            let (sh, cfg) = (self.sh.clone(), Config { language: i18n::preference(), ..e.current_config() });
+            std::thread::spawn(move || { let n = notice("language", e.handle(Request::SaveConfig { config: cfg })); if !n.ok { sh.push(n); } });
+        }
+        self.sh.send(UserEvent::LanguageChanged);
+    }
+
     fn relaunch(&self) {
         if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).arg("--relaunch").spawn(); }
         self.sh.send(UserEvent::Quit);
@@ -155,10 +168,11 @@ mod tests {
     /// The real engine behind the real Backend: start from a config, see the project in the snapshot, pin it over P5, get the answer as a notice.
     #[test]
     fn backend_starts_engine_and_serves_requests() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = tempfile::tempdir().unwrap();
         let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
         for d in [root.join("proj"), remote.clone()] { std::fs::create_dir_all(d).unwrap(); }
-        let cfg = Config { developer_root: root, remote_root: remote, state_dir: sd.clone(), idle_secs: 3600, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![] };
+        let cfg = Config { developer_root: root, remote_root: remote, state_dir: sd.clone(), idle_secs: 3600, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![], language: String::new() };
         let cp = t.path().join("config.toml");
         cfg.save_atomic(&cp).unwrap();
         let be = AppBackend::new(cp, AppLock::acquire(&sd).unwrap().unwrap());
@@ -172,6 +186,15 @@ mod tests {
         be.request("save", Request::SaveConfig { config: Config { idle_secs: 7200, ..be.config().unwrap() } });
         assert!(wait(&|| be.take_notices().iter().any(|n| n.label == "save" && n.ok && n.message.contains("false"))));
         assert_eq!(be.config().unwrap().idle_secs, 7200);
+        // live language switch: stored in config.toml and the tray text changes at once
+        be.set_language("en");
+        assert!(wait(&|| be.config().map_or(false, |c| c.language == "en")), "language persisted");
+        assert!(std::fs::read_to_string(t.path().join("config.toml")).unwrap().contains("language = \"en\""));
+        let en = be.tray_status().title;
+        be.set_language("ja");
+        assert_ne!(be.tray_status().title, en, "tray title follows the language without restart");
+        be.set_language("");
+        assert!(wait(&|| be.config().map_or(false, |c| c.language.is_empty())), "System = empty in config");
         assert!(devcloud_core::control::Client::connect(&sd).unwrap().call(&Request::Ping).unwrap().ok, "the CLI reaches the app's engine");
         be.shutdown();
     }

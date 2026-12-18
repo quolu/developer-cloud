@@ -1,6 +1,8 @@
 //! Developer Cloud desktop app: tray / menu bar resident, window on demand.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
+mod fonts;
+mod i18n;
 mod p6;
 mod tray;
 mod ui;
@@ -36,6 +38,7 @@ fn main() {
             Err(e) => { eprintln!("lock: {e}"); std::process::exit(1) }
         }
     };
+    i18n::set_language(cfg.as_ref().map_or("", |c| c.language.as_str()));
     let backend = app::AppBackend::new(config_path, lock);
     if let Some(c) = cfg { backend.start(c); }
     if let Err(e) = window::run(backend, args.iter().any(|a| a == "--show")) { eprintln!("error: {e}"); std::process::exit(1) }

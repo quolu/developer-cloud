@@ -12,7 +12,7 @@ fn env() -> Env {
     let t = tempfile::tempdir().unwrap();
     let (root, remote, st) = (t.path().join("Dev"), t.path().join("share"), t.path().join("st"));
     for d in [&root, &remote] { fs::create_dir_all(d).unwrap(); }
-    let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: st, idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: vec![] };
+    let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: st, idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: None, pins: vec![], language: String::new() };
     let cfg_path = t.path().join("config.toml");
     cfg.save_atomic(&cfg_path).unwrap();
     let eng = Engine::new(Arc::new(Core::new(cfg, Arc::new(MarkerGate)).unwrap()), cfg_path.clone());
