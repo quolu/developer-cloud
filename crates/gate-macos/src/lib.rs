@@ -102,6 +102,11 @@ impl OsTransparentGate for MacGate {
         Ok(())
     }
 
+    fn is_attached(&self, dir: &Path) -> Option<bool> {
+        let name = dir.file_name()?.to_string_lossy().into_owned();
+        self.shared.projects.lock().unwrap().contains_key(&name).then_some(true)
+    }
+
     fn is_stub(&self, dir: &Path) -> bool {
         match (dev(dir), dir.parent().and_then(dev)) { (Some(a), Some(b)) => a != b, _ => false }
     }

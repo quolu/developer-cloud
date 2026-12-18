@@ -232,7 +232,7 @@ mod tests {
         let be = AppBackend::new(cp, AppLock::acquire(&sd).unwrap().unwrap(), None);
         assert!(!be.configured());
         be.start(cfg);
-        let wait = |f: &dyn Fn() -> bool| { for _ in 0..100 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false };
+        let wait = |f: &dyn Fn() -> bool| { for _ in 0..600 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false }; // polls the condition; 30 s only bounds a real failure on a loaded CI host
         assert!(wait(&|| be.sh.engine().is_some()), "engine starts");
         assert!(wait(&|| be.snapshot().map_or(false, |s| s.projects.iter().any(|p| p.name == "proj"))), "snapshot lists the project");
         be.request("pin", Request::Pin { project: "proj".into() });

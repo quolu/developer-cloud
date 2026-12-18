@@ -84,6 +84,8 @@ impl OsTransparentGate for LinuxGate {
         Ok(()) // committed; Core::hydrate keeps whatever was written into the old stub dir (now at `staged`) and rmdirs it
     }
 
+    fn is_attached(&self, dir: &Path) -> Option<bool> { self.mounts.lock().unwrap().contains_key(dir).then_some(true) }
+
     fn is_stub(&self, dir: &Path) -> bool {
         match (dev(dir), dir.parent().and_then(dev)) { (Some(a), Some(b)) => a != b, _ => false }
     }

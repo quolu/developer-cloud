@@ -343,3 +343,36 @@ fn evicted_row_over_native_folder_is_corrected_not_swapped() {
     assert_eq!(format!("{:?}", e.core.status().unwrap()[0].state), "Local");
     assert_eq!(fs::read_to_string(e.root.join("p1/mine.txt")).unwrap(), "edited");
 }
+
+/// RC8 D-RC8-2: at startup an EVICTED row over a real non-empty folder becomes LOCAL and gets no stub (the files stay visible and are the live copy).
+#[test]
+fn startup_evicted_row_over_native_folder_becomes_local_without_stub() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    fs::remove_file(e.root.join("p1/.devcloud-stub")).unwrap(); // stub gone (reboot / failed mount) ...
+    fs::write(e.root.join("p1/mine.txt"), "newer").unwrap(); // ... and the folder holds real files
+    e.core.restore_stubs().unwrap();
+    assert_eq!(format!("{:?}", e.core.status().unwrap()[0].state), "Local");
+    assert!(!e.root.join("p1/.devcloud-stub").exists(), "no stub over real files");
+    assert_eq!(fs::read_to_string(e.root.join("p1/mine.txt")).unwrap(), "newer");
+}
+
+/// RC8 D-RC8-1: while the gate holds the mount, hydrate() must not stat the project path (it may be inside that mount's callback).
+struct AttachedGate;
+impl OsTransparentGate for AttachedGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+    fn is_stub(&self, _d: &Path) -> bool { panic!("hydrate probed the project path while the gate holds the mount") }
+    fn is_attached(&self, _d: &Path) -> Option<bool> { Some(true) }
+}
+
+#[test]
+fn hydrate_never_probes_the_path_of_a_mount_the_gate_holds() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::offline(e.core.cfg.clone(), Arc::new(AttachedGate)).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+}

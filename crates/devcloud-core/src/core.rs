@@ -176,9 +176,15 @@ impl Core {
 
     /// After a reboot the FUSE/placeholder stubs are gone: re-install them for every evicted project. Call once the gate is bound.
     pub fn restore_stubs(&self) -> Result<()> {
-        for r in self.db().list()? {
+        let rows = self.db().list()?; // released before set_state: the DB mutex is not re-entrant
+        for r in rows {
             let dir = self.cfg.project_dir(&r.name);
-            if r.state == State::Evicted && !self.gate.is_stub(&dir) { self.gate.install_stub(&dir)?; }
+            if r.state == State::Evicted && !self.gate.is_stub(&dir) {
+                // A real folder with files (the stub never mounted, or the user restored by hand): it holds the data. A stub over it would hide
+                // the files, and the next Restore would make the archive the live copy (RC8 D-RC8-2).
+                if dir.is_dir() && !dir_is_empty(&dir) { self.set_state(&r.name, State::Local)?; continue; }
+                self.gate.install_stub(&dir)?;
+            }
         }
         Ok(())
     }
@@ -293,7 +299,8 @@ impl Core {
         if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
         // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
-        if row.state != State::Local && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) {
+        // Never stat the project path when the gate holds the mount: this may be running inside that mount's own callback (D-RC8-1).
+        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) {
             self.set_state(project, State::Local)?;
             self.db().touch(project, now())?;
             return Ok(false);

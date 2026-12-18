@@ -19,7 +19,9 @@ pub const DEFAULT_SCANNERS: &[&str] = &["searchindexer.exe", "searchprotocolhost
 
 struct Pending { conn: CF_CONNECTION_KEY, transfer: i64, request: i64 }
 struct Shared { root_norm: String, scanners: Vec<String>, hydrate: OnceLock<HydrateFn>, waiters: Waiters<Pending> }
-static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
+/// The callbacks reach the current gate's state through this. A new start (the engine restarts after Settings > Save) replaces it (RC8 D-RC8-3).
+static SHARED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+fn current() -> Option<Arc<Shared>> { SHARED.lock().unwrap().clone() }
 
 pub struct WindowsGate { root: PathBuf, shared: Arc<Shared>, key: Mutex<Option<CF_CONNECTION_KEY>> }
 
@@ -33,7 +35,7 @@ impl WindowsGate {
         let root_norm = rs.get(2..).unwrap_or(&rs).to_ascii_lowercase(); // volume-relative, as CF_CALLBACK_INFO.NormalizedPath
         let scanners = if scanners.is_empty() { DEFAULT_SCANNERS.iter().map(|s| s.to_string()).collect() } else { scanners.iter().map(|s| s.to_ascii_lowercase()).collect() };
         let shared = Arc::new(Shared { root_norm, scanners, hydrate: OnceLock::new(), waiters: Waiters::default() });
-        SHARED.set(shared.clone()).map_err(|_| Error::State("WindowsGate already started in this process".into()))?;
+        *SHARED.lock().unwrap() = Some(shared.clone());
         let w = wide(root);
         let (name, ver): (Vec<u16>, Vec<u16>) = ("DeveloperCloud\0".encode_utf16().collect(), "0.1\0".encode_utf16().collect());
         unsafe {
@@ -76,7 +78,8 @@ unsafe fn exec(conn: CF_CONNECTION_KEY, transfer: i64, request: i64, status: NTS
 
 unsafe extern "system" fn on_fetch_placeholders(info: *const CF_CALLBACK_INFO, _p: *const CF_CALLBACK_PARAMETERS) {
     let i = &*info;
-    let Some(sh) = SHARED.get() else { return };
+    let Some(sh) = current() else { return };
+    let sh = &sh;
     let img = if i.ProcessInfo.is_null() { String::new() } else { (*i.ProcessInfo).ImagePath.to_string().unwrap_or_default() };
     let base = img.rsplit('\\').next().unwrap_or("").to_ascii_lowercase();
     if sh.scanners.contains(&base) { let _ = complete(i, STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE, CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_NONE); return; }
