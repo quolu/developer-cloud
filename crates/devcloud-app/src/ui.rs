@@ -79,7 +79,7 @@ pub struct UiState {
     /// Height of the wizard's test strip + Back/Next as drawn last frame; the form above gets the rest.
     foot_h: f32,
     /// The widget that had keyboard focus last frame (the scroll areas follow focus when it moves).
-    focus_seen: Option<egui::Id>,
+    focus_seen: FocusSeen,
     /// A keyboard step change left no focus: the next frame hands it to the first usable widget of the new step.
     focus_pending: bool,
     /// Project whose Pin button takes the focus back after its clicked Evict/Restore button went disabled.
@@ -113,7 +113,7 @@ impl UiState {
     }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: None, focus_pending: false, refocus: None }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: false, refocus: None }
     }
 }
 
@@ -125,13 +125,19 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
     let state = egui::Id::new("dc-language-state");
     let r = fixed(ui, "language", |ui| egui::ComboBox::from_id_salt("language").selected_text(shown).height(360.0).show_ui(ui, |ui| {
         // Tab inside the open list scrolls the list, not the page behind it
-        let mut seen = ui.data(|d| d.get_temp::<Option<egui::Id>>(state)).unwrap_or(None);
+        let mut seen = ui.data(|d| d.get_temp::<FocusSeen>(state)).unwrap_or_default();
         follow_focus(ui, &mut seen);
         ui.data_mut(|d| d.insert_temp(state, seen));
-        if ui.selectable_label(pref.is_empty(), t("settings.language_system")).clicked() { pick = Some(String::new()); }
-        for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); } }
+        // ui.close(): a pick by keyboard (Enter / Space) does not close the list by itself, only a pointer click does
+        if ui.selectable_label(pref.is_empty(), t("settings.language_system")).clicked() { pick = Some(String::new()); ui.close(); }
+        for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); ui.close(); } }
     }));
     let combo = r.response.labelled_by(label);
+    // the page scrolled under the open list: it would hang detached from its picker, so it closes
+    let (ykey, y) = (state.with("y"), combo.rect.min.y);
+    let last_y = ui.data(|d| d.get_temp::<f32>(ykey));
+    ui.data_mut(|d| d.insert_temp(ykey, y));
+    if r.inner.is_some() && last_y.is_some_and(|l| (l - y).abs() > 0.5) { egui::Popup::close_id(ui.ctx(), combo.id.with("popup")); }
     // Esc closes the list and leaves no focus: give it back to the picker
     let key = state.with("open");
     let was_open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
@@ -231,7 +237,8 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, key: &str, label: &str, value
         // the button is as wide as its word needs (German "Durchsuchen…" is wider than a fixed 130 px)
         let bw = ui.painter().layout_no_wrap(browse.clone(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 4.0;
         let w = (ui.available_width() - bw).max(120.0);
-        let edit = ui.add(egui::TextEdit::singleline(value).id(text_id(key)).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+        let id = text_id(ui.ctx(), key);
+        let edit = ui.add(egui::TextEdit::singleline(value).id(id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         if fixed(ui, (key, "browse"), |ui| ui.button(browse)).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
         edit
     }).inner
@@ -240,7 +247,8 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, key: &str, label: &str, value
 /// A labelled single-line field.
 fn field(ui: &mut egui::Ui, key: &str, label: String, value: &mut String, password: bool) {
     let l = ui.label(theme::secondary(label));
-    ui.add(egui::TextEdit::singleline(value).id(text_id(key)).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+    let id = text_id(ui.ctx(), key);
+    ui.add(egui::TextEdit::singleline(value).id(id).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
 }
 
 /// Everything that names the archive destination; a probe result is stale once any of it changes.
@@ -301,12 +309,11 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
 }
 
-/// The destination test: button, spinner and its answer, always on screen below the form. The answer is ONE live-region label whose text
-/// changes (checking, result, hint), so a screen reader speaks each change; its height is capped so Back/Next never leave the window.
+/// The destination test: button, spinner and its answer, always on screen below the form. Only the OUTCOME (and the hint why Next is off)
+/// is a live region; "checking" is plain text, because the result lands within milliseconds and Orca drops a second announcement inside
+/// 0.1 s (RC6 B). The Test button stays outside the capped, scrollable answer so it never scrolls away (RC6 H).
 fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    // a visible (not floating) scrollbar: a clipped 4th line of a long error must be seen to be scrollable
-    ui.scope(|ui| { ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-    egui::ScrollArea::vertical().id_salt("wiz-test").max_height(88.0).auto_shrink([false, true]).show(ui, |ui| ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         // stays enabled while probing (a disabled button drops the keyboard focus); a click during a probe does nothing
         if fixed(ui, "wiz-test", |ui| theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), wizard_dest_filled(&st.wiz))).clicked() && !st.wiz.probing {
             st.wiz.probe = None;
@@ -315,25 +322,51 @@ fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             match stored { Err(e) => st.wiz.probe = Some(Err(Msg::Raw(e))), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
         }
         if st.wiz.probing { fixed(ui, "wiz-probe-spin", |ui| ui.spinner()); }
-        let (text, col) = match &st.wiz.probe {
-            _ if st.wiz.probing => (t("common.checking").to_string(), theme::TEXT2),
-            Some(Ok(())) => (t("wizard.probe_ok").to_string(), theme::GREEN),
-            Some(Err(e)) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED),
-            None => (t("wizard.test_first").to_string(), theme::TEXT2), // why Next is disabled
-        };
-        fixed(ui, "wiz-probe-status", |ui| announce(ui.label(egui::RichText::new(text).color(col))));
-    })); });
+    });
+    // a visible (not floating) scrollbar: a clipped 4th line of a long error must be seen to be scrollable
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        egui::ScrollArea::vertical().id_salt("wiz-test").max_height(66.0).auto_shrink([false, true]).show(ui, |ui| {
+            if st.wiz.probing { fixed(ui, "wiz-probe-checking", |ui| ui.label(theme::secondary(t("common.checking")))); return; }
+            let (text, col) = match &st.wiz.probe {
+                Some(Ok(())) => (t("wizard.probe_ok").to_string(), theme::GREEN),
+                Some(Err(e)) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED),
+                None => (t("wizard.test_first").to_string(), theme::TEXT2), // why Next is disabled
+            };
+            fixed(ui, "wiz-probe-status", |ui| announce(ui.label(egui::RichText::new(text).color(col))));
+        });
+    });
 }
 
-/// Runs a widget in a child ui whose id is the explicit `key` (global scope). egui's auto ids count the widgets drawn before in the same
-/// parent, so a row that appears or disappears above (a note, a spinner, a folder row) shifts every later id and drops keyboard focus or
-/// makes a live label a new object (RC5 NEW-1, N3, N6). With a fixed key the id depends on nothing else. Keys must be unique per screen.
+/// Per key: (pass it was last drawn in, generation). A key that was not drawn in the previous pass starts a new generation.
+type Gens = std::collections::HashMap<u64, (u64, u32)>;
+
+/// The generation of `key`: constant while the widget stays on screen (a conditional row elsewhere does not change it, RC5 NEW-1 / N3 / N6),
+/// new when it comes back after being absent. Orca keeps a node that vanished as defunct and stays silent on a later node with the same id
+/// (RC6 A), so a returning control needs a new id. `update` = false only reads (tests).
+fn key_gen(ctx: &egui::Context, key: &impl std::hash::Hash, update: bool) -> u32 {
+    let k = egui::Id::new(key).value();
+    let now = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let e = d.get_temp_mut_or_default::<Gens>(egui::Id::new("dc-gens")).entry(k).or_insert((now, 0));
+        if update {
+            if e.0 + 1 < now { e.1 += 1; }
+            e.0 = now;
+        }
+        e.1
+    })
+}
+
+/// Runs a widget in a child ui whose id is the explicit `key` plus its generation (global scope). egui's auto ids count the widgets drawn
+/// before in the same parent, so a row that appears or disappears above (a note, a spinner, a folder row) shifts every later id and drops
+/// keyboard focus or makes a live label a new object. Keys must be unique per screen.
 fn fixed<R>(ui: &mut egui::Ui, key: impl std::hash::Hash, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    ui.scope_builder(egui::UiBuilder::new().id_salt(("dc", key)).global_scope(true), add).inner
+    let g = key_gen(ui.ctx(), &key, true);
+    ui.scope_builder(egui::UiBuilder::new().id_salt(("dc", key, g)).global_scope(true), add).inner
 }
 
-/// The id of a TextEdit that is not wrapped by `fixed`.
-fn text_id(key: &str) -> egui::Id { egui::Id::new(("dc-text", key)) }
+/// The id of a TextEdit that is not wrapped by `fixed` (same generation rule).
+fn text_id(ctx: &egui::Context, key: &str) -> egui::Id { egui::Id::new(("dc-text", key, key_gen(ctx, &key, true))) }
 
 /// Marks a label as a polite live region: a screen reader speaks it when its text changes or it appears.
 fn announce(r: egui::Response) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| b.set_live(egui::accesskit::Live::Polite)); r }
@@ -353,15 +386,24 @@ fn hidden_by_scroll(rect: egui::Rect, interact: egui::Rect) -> bool {
     !(shown.is_positive() && (shown.size() - rect.size()).abs().max_elem() < 1.0)
 }
 
-/// Call first inside a scroll area's content: when keyboard focus moved to a widget the area hides, scroll it into view.
+/// What follow_focus saw last frame: the focused widget, the content origin and the widget's place relative to it.
+#[derive(Clone, Copy, Default)]
+struct FocusSeen { id: Option<egui::Id>, origin: f32, rel: f32 }
+
+/// Call first inside a scroll area's content: when keyboard focus moved to a widget the area hides, or the focused widget moved inside
+/// the content (rows above it came or went, RC6 C) and now lies outside the visible part, scroll it into view. Scrolling by the user does
+/// not count: the widget's place is measured relative to the content, which a scroll does not change.
 /// One rule for every widget, so no widget has to remember it (chrome outside the area is always fully visible, so it never matches).
-fn follow_focus(ui: &egui::Ui, seen: &mut Option<egui::Id>) {
+fn follow_focus(ui: &egui::Ui, seen: &mut FocusSeen) {
     let now = ui.memory(|m| m.focused());
-    if now == *seen { return; }
-    *seen = now;
+    let mut next = FocusSeen { id: now, origin: ui.min_rect().min.y, rel: 0.0 };
     if let Some(r) = now.and_then(|id| ui.ctx().read_response(id)) {
-        if r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { r.scroll_to_me(None); }
+        // r is last frame's; `seen.origin` is last frame's content origin
+        next.rel = r.rect.min.y - seen.origin;
+        let moved = now != seen.id || (next.rel - seen.rel).abs() > 0.5;
+        if moved && r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { r.scroll_to_me(None); }
     }
+    *seen = next;
 }
 
 fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
@@ -504,7 +546,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
     ui.horizontal_wrapped(|ui| {
         let w = 200.0_f32.min((ui.available_width() - 80.0).max(100.0));
-        let l = ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).id(text_id("dash-filter")).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
+        let l = ui.label(theme::secondary(t("dashboard.search"))); let filter_id = text_id(ui.ctx(), "dash-filter"); ui.add(egui::TextEdit::singleline(&mut st.filter).id(filter_id).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
         for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = fixed(ui, ("sort", key), |ui| ui.selectable_value(&mut st.sort, v, t(key))); choice_role(r, st.sort == v); }
@@ -636,7 +678,8 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             ui.label(theme::title(t("settings.about")));
             ui.label(tf("settings.version", &[("version", env!("CARGO_PKG_VERSION"))]));
             ui.label(t("settings.license"));
-            fixed(ui, "set-link", |ui| ui.hyperlink_to("github.com/quolu/developer-cloud", "https://github.com/quolu/developer-cloud"));
+            let link = fixed(ui, "set-link", |ui| ui.hyperlink_to("github.com/quolu/developer-cloud", "https://github.com/quolu/developer-cloud"));
+            if link.has_focus() { ui.painter().rect_stroke(link.rect.expand(2.0), 3.0, egui::Stroke::new(2.0_f32, theme::SKY), egui::StrokeKind::Outside); } // egui draws no ring on a link
         });
         if let Some((n, cfg)) = st.root_switch.clone() {
             theme::card(ui, |ui| {
@@ -790,7 +833,7 @@ mod tests {
         wst.wiz.step = 2; wst.wiz.dest_smb = true; wst.wiz.smb_server = "nas".into(); wst.wiz.smb_share = "backup".into();
         wst.wiz.probe = Some(Err(Msg::Raw(long.into())));
         assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_err") > 8);
-        assert!(wst.foot_h < 180.0, "a long probe error must not grow the footer past its cap: {}", wst.foot_h);
+        assert!(wst.foot_h < 200.0, "a long probe error must not grow the footer past its cap: {}", wst.foot_h);
         wst.wiz.probe = None;
         assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_hint") > 8);
         let snap = be.snap.as_mut().unwrap();
@@ -880,7 +923,8 @@ mod tests {
         let (s, mut st) = (Session::new(), UiState::new());
         st.tab = Tab::Settings;
         s.frame(&mut st, &be, vec![]); s.frame(&mut st, &be, vec![]);
-        s.ctx.memory_mut(|m| m.request_focus(text_id("set-server")));
+        let server = egui::Id::new(("dc-text", "set-server", key_gen(&s.ctx, &"set-server", false)));
+        s.ctx.memory_mut(|m| m.request_focus(server));
         s.frame(&mut st, &be, vec![]);
         for c in "xyz".chars() { s.frame(&mut st, &be, vec![egui::Event::Text(c.to_string())]); }
         assert_eq!(st.draft.as_ref().unwrap().smb_server, "xyz");
@@ -911,15 +955,42 @@ mod tests {
         s.frame(&mut st, &be, vec![]);
         let base = ids(&s.frame(&mut st, &be, vec![]));
         assert_eq!(base.len(), 4, "Back, Next, Test and one live status: {base:?}");
+        let buttons = |v: &[(String, NodeId)]| v.iter().filter(|x| x.0 != "live status").cloned().collect::<Vec<_>>();
         for (smb, probing, probe) in [(true, true, None), (true, false, Some(Ok(()))), (true, false, Some(Err(Msg::Raw("e".into())))), (false, false, None), (false, true, None)] {
             st.wiz.dest_smb = smb; st.wiz.probing = probing; st.wiz.probe = probe;
             s.frame(&mut st, &be, vec![]);
-            assert_eq!(ids(&s.frame(&mut st, &be, vec![])), base, "ids changed with smb={smb} probing={probing}");
+            let now = ids(&s.frame(&mut st, &be, vec![]));
+            assert_eq!(buttons(&now), buttons(&base), "button ids changed with smb={smb} probing={probing}");
+            // RC6 B: "checking" is not a live region, only the outcome is
+            assert_eq!(now.len() - buttons(&now).len(), usize::from(!probing), "live status while probing={probing}");
         }
-        st.wiz.step = 1; // no Back/Next shift from the step before either
-        st.wiz.step = 2; st.wiz.dest_smb = true;
+    }
+
+    /// RC6 A: Orca treats a node that vanished and returned under the same id as defunct. Ids are stable within a visit
+    /// (typing, conditional rows) and new on every new visit of a screen.
+    #[test]
+    fn control_ids_are_stable_within_a_visit_and_new_on_each_visit() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        let pass_id = |s: &Session, st: &mut UiState| -> Option<egui::accesskit::NodeId> {
+            s.frame(st, &be, vec![]);
+            let nodes = s.frame(st, &be, vec![]);
+            nodes.iter().find(|(_, n)| n.label() == Some(t("common.test_connection").as_ref())).map(|x| x.0)
+        };
+        st.tab = Tab::Settings;
+        let first = pass_id(&s, &mut st).expect("Test button");
+        st.draft.as_mut().unwrap().smb_server = "nas".into(); // conditional rows come and go inside the visit
+        assert_eq!(pass_id(&s, &mut st), Some(first), "stable within a visit");
+        st.draft.as_mut().unwrap().smb_server.clear();
+        assert_eq!(pass_id(&s, &mut st), Some(first));
+        st.tab = Tab::Dashboard;
         s.frame(&mut st, &be, vec![]);
-        assert_eq!(ids(&s.frame(&mut st, &be, vec![])), base);
+        st.tab = Tab::Settings;
+        let second = pass_id(&s, &mut st).expect("Test button");
+        assert_ne!(first, second, "a returning control is a new node");
+        assert_eq!(pass_id(&s, &mut st), Some(second));
     }
 
     #[test]
