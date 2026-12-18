@@ -7,6 +7,9 @@ pub trait OsTransparentGate: Send + Sync {
     /// Replace the stub with the fully staged native folder (same volume, atomic swap where the OS allows).
     fn remove_stub_and_activate_local(&self, project_dir: &Path, staged_dir: &Path) -> Result<()>;
     fn is_stub(&self, project_dir: &Path) -> bool;
+    /// After the folder holds the data (and the row is LOCAL): finish what must not hold the project lock hostage or must survive
+    /// a crash, e.g. Windows turns the filled placeholder into plain NTFS. Retried by hydrate() / recover() while `is_stub` still says stub.
+    fn settle(&self, _project_dir: &Path) -> Result<()> { Ok(()) }
 }
 
 pub const STUB_MARKER: &str = ".devcloud-stub";

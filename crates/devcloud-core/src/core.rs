@@ -166,6 +166,8 @@ impl Core {
                     if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
                     else { self.set_state(&r.name, State::Local)?; }
                 }
+                // a LOCAL row whose folder is still a stub holds the data of a restore cut off before settle(): finish it
+                State::Local if self.gate.is_stub(&dir) => { let _ = self.gate.settle(&dir); } // retried by the next hydrate() if it fails
                 _ => {}
             }
         }
@@ -197,14 +199,22 @@ impl Core {
     /// Sync the DB with top-level directories (ignores files and dot-dirs).
     pub fn scan(&self) -> Result<Vec<Row>> {
         let t = now();
+        let mut seen = std::collections::HashSet::new();
         for e in fs::read_dir(&self.cfg.developer_root)?.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             if n.starts_with('.') || !e.file_type()?.is_dir() { continue; }
+            seen.insert(n.clone());
             // Only a first sighting walks the tree (steady-state cycles stay I/O-free): seed from real activity so stale projects evict at once.
             if self.db().get(&n)?.is_none() {
                 let m = archive::max_mtime(&e.path()).unwrap_or(0);
                 self.db().ensure(&n, if m == 0 { t } else { m })?;
             }
+        }
+        // A LOCAL row whose folder is gone (renamed / deleted) is a ghost: nothing local to protect, and no archive is needed for it.
+        // Other states keep their row: a transition may be mid-flight, and an EVICTED project's archive is its only copy.
+        let rows = self.db().list()?; // released before forget(): the DB mutex is not re-entrant
+        for r in rows {
+            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() { self.db().forget(&r.name)?; }
         }
         self.db().list()
     }
@@ -280,6 +290,7 @@ impl Core {
         let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
         let dir = self.cfg.project_dir(project);
         let row = self.row(project)?;
+        if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
         self.remote_up()?;
         self.set_state(project, State::Hydrating)?;
@@ -291,17 +302,18 @@ impl Core {
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
             Ok(m)
         })();
-        match res {
-            Ok(m) => {
-                let fp = archive::fingerprint(&dir)?.0;
-                let d = self.db();
-                d.set_mirror(project, &fp, &m.sha256)?;
-                d.set_state(project, State::Local)?;
-                d.touch(project, now())?;
-                Ok(true)
-            }
-            Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; Err(e) }
-        }
+        let m = match res {
+            Ok(m) => m,
+            Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; return Err(e); }
+        };
+        // The folder holds the data now: record that BEFORE settle(), which may block or be cut off (recover() then keeps the data).
+        self.set_state(project, State::Local)?;
+        self.gate.settle(&dir)?;
+        let fp = archive::fingerprint(&dir)?.0;
+        let d = self.db();
+        d.set_mirror(project, &fp, &m.sha256)?;
+        d.touch(project, now())?;
+        Ok(true)
     }
 
     /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.

@@ -74,6 +74,8 @@ pub fn primary(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui:
     ui.add_enabled_ui(enabled, |ui| {
         let w = &mut ui.visuals_mut().widgets;
         for (s, c) in [(&mut w.inactive, BLUE), (&mut w.hovered, BLUE_HOVER), (&mut w.active, BLUE_ACTIVE)] { s.weak_bg_fill = c; s.bg_fill = c; s.bg_stroke = Stroke::new(1.0_f32, c); s.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE); }
+        // egui draws the keyboard-focus ring with the active style's stroke: on blue it must be a visible ring, not the fill colour
+        w.active.bg_stroke = Stroke::new(2.0_f32, Color32::WHITE);
         ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).min_size(min))
     }).inner
 }

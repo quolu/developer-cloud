@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use devcloud_core::{gate::MarkerGate, safety, Config, Core, Error};
+use devcloud_core::{gate::{MarkerGate, OsTransparentGate}, safety, Config, Core, Error};
 use std::{fs, os::unix::fs::{symlink, PermissionsExt}, path::Path, sync::Arc};
 use tempfile::TempDir;
 
@@ -250,4 +250,52 @@ fn config_pins_show_as_pinned_in_the_snapshot() {
     let s = e.core.snapshot().unwrap();
     let pinned = |n: &str| s.projects.iter().find(|p| p.name == n).map(|p| p.pinned);
     assert_eq!((pinned("p1"), pinned("p2")), (Some(true), Some(false)));
+}
+
+/// Windows-like gate: the filled folder stays a placeholder until settle() (CfRevertPlaceholder), which can fail or be cut off.
+struct PlaceholderGate { placeholder: std::sync::atomic::AtomicBool, settle_fails: std::sync::atomic::AtomicBool }
+impl OsTransparentGate for PlaceholderGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s)?; self.placeholder.store(true, std::sync::atomic::Ordering::SeqCst); Ok(()) }
+    fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) || self.placeholder.load(std::sync::atomic::Ordering::SeqCst) }
+    fn settle(&self, _d: &Path) -> devcloud_core::Result<()> {
+        if self.settle_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(Error::State("revert cut off".into())); }
+        self.placeholder.store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// RC4 W1: a restore cut off while turning the filled placeholder into plain NTFS keeps its data: the row is LOCAL, never EVICTED.
+#[test]
+fn restore_cut_off_in_settle_keeps_data_and_recover_finishes_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let g = Arc::new(PlaceholderGate { placeholder: AtomicBool::new(false), settle_fails: AtomicBool::new(true) });
+    let c = Core::new(e.core.cfg.clone(), g.clone()).unwrap();
+    assert!(c.hydrate("p1").is_err());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+    g.settle_fails.store(false, Ordering::SeqCst);
+    let c2 = Core::new(e.core.cfg.clone(), g.clone()).unwrap(); // relaunch
+    assert_eq!(format!("{:?}", c2.status().unwrap()[0].state), "Local");
+    assert!(!g.is_stub(&e.root.join("p1")) && e.root.join("p1/src/a.txt").exists());
+    assert!(!c2.hydrate("p1").unwrap(), "nothing left to restore");
+}
+
+/// RC4 N8: a renamed or deleted folder does not stay listed as LOCAL; an evicted project (archive = only copy) stays.
+#[test]
+fn renamed_or_deleted_folders_leave_the_list() {
+    let e = env(&[]);
+    make_project(&e.root, "gone");
+    make_project(&e.root, "kept");
+    make_project(&e.root, "old");
+    assert!(e.core.evict_at("old", u64::MAX / 2).unwrap());
+    assert_eq!(e.core.status().unwrap().len(), 3);
+    fs::rename(e.root.join("gone"), e.root.join("renamed")).unwrap();
+    let names: Vec<String> = e.core.status().unwrap().into_iter().map(|r| r.name).collect();
+    assert_eq!(names, vec!["kept", "old", "renamed"], "the old name is gone, the new one is listed");
+    fs::remove_dir_all(e.root.join("old")).unwrap(); // a deleted stub: its archive is still the only copy
+    assert!(e.core.status().unwrap().iter().any(|r| r.name == "old"));
 }

@@ -27,6 +27,23 @@ pub fn icon_rgba_n(s: IconState, n: usize) -> Vec<u8> {
     v
 }
 
+#[allow(dead_code)] // the macOS / Windows tray draws it; Linux shows title and description separately
+/// Hover text: the title, then the status lines. Windows shows at most 127 UTF-16 units (it cuts silently), so a longer text is
+/// shortened at a character boundary with "…" instead, keeping the title and the first lines whole.
+pub fn tooltip_text(s: &TrayStatus, limit: usize) -> String {
+    let full = format!("{}\n{}", s.title, s.lines.join("\n"));
+    if full.encode_utf16().count() <= limit { return full; }
+    let mut out = String::new();
+    let mut n = 0;
+    for c in full.chars() {
+        n += c.len_utf16();
+        if n > limit - 1 { break; }
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
 pub fn icon_rgba(s: IconState) -> Vec<u8> { icon_rgba_n(s, 32) }
 
 /// For packaging scripts: the app icon as a PNG (`devcloud-app --write-icon 512 icon.png`).
@@ -124,12 +141,27 @@ mod desktop {
         }
         pub fn set(&self, s: &TrayStatus) {
             let _ = self.icon.set_icon(Icon::from_rgba(icon_rgba(s.icon), 32, 32).ok());
-            let _ = self.icon.set_tooltip(Some(format!("{}\n{}", s.title, s.lines.join("\n"))));
-            self.status.set_text(s.lines.first().cloned().unwrap_or_else(|| s.title.clone()));
+            let _ = self.icon.set_tooltip(Some(tooltip_text(s, if cfg!(windows) { 127 } else { usize::MAX })));
+            // a failed start shows its title ("could not start") above the reason, as the tooltip does
+            self.status.set_text(match (s.lines.first(), s.failed) { (Some(l), true) => format!("{}: {l}", s.title), (Some(l), false) => l.clone(), (None, _) => s.title.clone() });
             self.pause.set_text(t(if s.paused { "tray.resume" } else { "tray.pause" }));
             self.pause.set_enabled(!s.failed);
             self.open.set_text(t("tray.open"));
             self.quit.set_text(t("tray.quit"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_fits_the_windows_limit_without_cutting_the_title() {
+        let s = TrayStatus { icon: IconState::Offline, title: "Developer Cloud could not start".into(), lines: vec!["あ".repeat(200)], paused: false, failed: true };
+        let t = tooltip_text(&s, 127);
+        assert!(t.encode_utf16().count() <= 127 && t.ends_with('…') && t.starts_with("Developer Cloud could not start\n"));
+        let short = TrayStatus { lines: vec!["ok".into()], ..s };
+        assert_eq!(tooltip_text(&short, 127), "Developer Cloud could not start\nok");
     }
 }

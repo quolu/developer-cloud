@@ -57,10 +57,10 @@ struct Wizard {
     idle_hours: u64,
     zstd: i32,
     autostart: bool,
-    probe: Option<Result<(), String>>,
+    probe: Option<Result<(), Msg>>,
     probing: bool,
     starting: bool,
-    error: Option<String>,
+    error: Option<Msg>,
 }
 
 pub struct UiState {
@@ -69,15 +69,36 @@ pub struct UiState {
     filter: String,
     wiz: Wizard,
     draft: Option<SettingsDraft>,
-    banner: Option<(bool, String)>,
+    banner: Option<(bool, Msg)>,
     root_switch: Option<(usize, Config)>,
     restart_needed: bool,
     busy: std::collections::HashSet<String>,
-    probe_result: Option<Result<(), String>>,
+    probe_result: Option<Result<(), Msg>>,
     /// egui time until which "Copied" is shown next to the log's Copy button.
     copied_until: f64,
     /// Height of the wizard's test strip + Back/Next as drawn last frame; the form above gets the rest.
     foot_h: f32,
+    /// The widget that had keyboard focus last frame (the scroll areas follow focus when it moves).
+    focus_seen: Option<egui::Id>,
+    /// Wizard step drawn last frame: a step change that leaves no focus puts it on Next/Start.
+    step_seen: usize,
+    /// Project whose Pin button takes the focus back after its clicked Evict/Restore button went disabled.
+    refocus: Option<String>,
+}
+
+/// A message kept un-localized, so it follows a live language switch.
+#[derive(Clone, PartialEq, Debug)]
+enum Msg { Key(&'static str), Fmt(&'static str, String), Coded(Option<String>, String), Raw(String) }
+impl Msg {
+    fn coded(n: &Notice) -> Msg { Msg::Coded(n.code.clone(), n.message.clone()) }
+    fn text(&self) -> String {
+        match self {
+            Msg::Key(k) => t(k).to_string(),
+            Msg::Fmt(k, e) => tf(k, &[("error", e)]),
+            Msg::Coded(Some(c), m) if c != "error" || !m.is_empty() => localize(c, m),
+            Msg::Coded(_, m) | Msg::Raw(m) => m.clone(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -92,7 +113,7 @@ impl UiState {
     }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0 }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: None, step_seen: 0, refocus: None }
     }
 }
 
@@ -105,7 +126,12 @@ fn language_picker(ui: &mut egui::Ui, be: &dyn Backend, label: egui::Id) -> bool
         if ui.selectable_label(pref.is_empty(), t("settings.language_system")).clicked() { pick = Some(String::new()); }
         for (id, name) in i18n::locales() { if ui.selectable_label(pref == id, name).clicked() { pick = Some(id.to_string()); } }
     });
-    r.response.labelled_by(label);
+    let combo = r.response.labelled_by(label);
+    // Esc closes the list and leaves no focus: give it back to the picker
+    let key = label.with("picker-open");
+    let was_open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    ui.data_mut(|d| d.insert_temp(key, r.inner.is_some()));
+    if was_open && r.inner.is_none() && ui.memory(|m| m.focused()).is_none() { combo.request_focus(); }
     match pick { Some(p) if p != pref => { be.set_language(&p); true } _ => false }
 }
 
@@ -124,14 +150,13 @@ pub fn localize(code: &str, detail: &str) -> String {
     }
 }
 
-fn localize_notice(n: &Notice) -> String { match &n.code { Some(c) if c != "error" || !n.message.is_empty() => localize(c, &n.message), _ => n.message.clone() } }
 
 fn state_word(s: &str) -> String {
     match s { "LOCAL" => t("project.local"), "MIRRORING" => t("project.archiving"), "EVICTING" => t("project.moving"), "EVICTED" => t("project.on_archive"), "HYDRATING" => t("project.restoring"), other => other.to_string() }
 }
 
-/// One readable log line: local time, then the event in the current language.
-fn log_line(e: &LogEntry) -> String {
+/// One readable log line as (local time, event in the current language).
+fn log_parts(e: &LogEntry) -> (String, String) {
     let what = match &e.event {
         Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
@@ -139,7 +164,7 @@ fn log_line(e: &LogEntry) -> String {
         Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
         Event::ShowDashboard => t("log.dashboard"),
     };
-    format!("{}  {what}", crate::localtime::stamp(e.ts))
+    (crate::localtime::stamp(e.ts), what)
 }
 
 fn gib(b: u64) -> String { format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64) }
@@ -167,6 +192,7 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if configured { main_header(ui, st, be); } else { wizard_chrome(ui, st, be); }
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24))).show_inside(ui, |ui| {
         if let Some((good, m)) = st.banner.clone() {
+            let m = m.text();
             // text wraps inside the card, Dismiss sits under it: a long message never widens the page
             theme::card(ui, |ui| { announce(ui.colored_label(if good { theme::GREEN } else { theme::RED }, &m)); if ui.small_button(t("common.dismiss")).clicked() { st.banner = None; } });
         }
@@ -177,16 +203,16 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
     st.busy.remove(&n.label);
     match n.label.as_str() {
-        "probe" => { let r = if n.ok { Ok(()) } else { Err(localize_notice(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); }
-        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(localize_notice(&n)); } }
+        "probe" => { let r = if n.ok { Ok(()) } else { Err(Msg::coded(&n)) }; st.wiz.probing = false; st.wiz.probe = Some(r.clone()); st.probe_result = Some(r); }
+        "setup" => { st.wiz.starting = false; if !n.ok { st.wiz.error = Some(Msg::coded(&n)); } }
         "save" | "save_restore" => {
-            if n.ok { st.root_switch = None; st.draft = None; st.restart_needed = n.message.contains("\"restart_required\":true"); st.banner = Some((true, if st.restart_needed { t("settings.saved_restart").into() } else { t("settings.saved").into() })); }
+            if n.ok { st.root_switch = None; st.draft = None; st.restart_needed = n.message.contains("\"restart_required\":true"); st.banner = Some((true, Msg::Key(if st.restart_needed { "settings.saved_restart" } else { "settings.saved" }))); }
             else if n.code.as_deref() == Some("evicted_projects_exist") {
                 let count = n.message.parse::<usize>().unwrap_or(0);
                 if let Some(d) = st.draft.as_ref() { st.root_switch = Some((count, d.cfg.clone())); }
-            } else { st.banner = Some((false, localize_notice(&n))); }
+            } else { st.banner = Some((false, Msg::coded(&n))); }
         }
-        _ => { if !n.ok { st.banner = Some((false, localize_notice(&n))); } }
+        _ => { if !n.ok { st.banner = Some((false, Msg::coded(&n))); } }
     }
     let _ = be;
 }
@@ -200,7 +226,7 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, label: &str, value: &mut Stri
         // the button is as wide as its word needs (German "Durchsuchen…" is wider than a fixed 130 px)
         let bw = ui.painter().layout_no_wrap(browse.clone(), egui::TextStyle::Button.resolve(ui.style()), egui::Color32::WHITE).size().x + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x + 4.0;
         let w = (ui.available_width() - bw).max(120.0);
-        focus_visible(ui.add(egui::TextEdit::singleline(value).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id));
+        ui.add(egui::TextEdit::singleline(value).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         if ui.button(browse).clicked() { if let Some(p) = be.pick_folder(Some(Path::new(value.as_str()))) { *value = p.display().to_string(); } }
     });
 }
@@ -208,7 +234,7 @@ fn folder_row(ui: &mut egui::Ui, be: &dyn Backend, label: &str, value: &mut Stri
 /// A labelled single-line field.
 fn field(ui: &mut egui::Ui, label: String, value: &mut String, password: bool) {
     let l = ui.label(theme::secondary(label));
-    focus_visible(ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id));
+    ui.add(egui::TextEdit::singleline(value).password(password).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
 }
 
 /// Everything that names the archive destination; a probe result is stale once any of it changes.
@@ -241,15 +267,23 @@ fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 /// Back / Next, drawn after the form so the Tab order follows the screen: form fields, then the test, then Back / Next.
 fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     ui.horizontal(|ui| {
-        if st.wiz.step > 0 && theme::button(ui, &t("common.back"), egui::vec2(104.0, 44.0), true).clicked() { st.wiz.step -= 1; }
+        // fixed ids: the focused Back / Next / Start keeps its focus when the other buttons come and go
+        if st.wiz.step > 0 && ui.push_id("wiz-back", |ui| theme::button(ui, &t("common.back"), egui::vec2(104.0, 44.0), true)).inner.clicked() { st.wiz.step -= 1; }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if st.wiz.step < 3 { if theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)).clicked() { st.wiz.step += 1; } }
-            else {
-                if theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting).clicked() {
+            let moved = st.step_seen != st.wiz.step;
+            st.step_seen = st.wiz.step;
+            if st.wiz.step < 3 {
+                let r = ui.push_id("wiz-primary", |ui| theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st))).inner;
+                if moved && ui.memory(|m| m.focused()).is_none() { r.request_focus(); } // the step's widgets are new: keyboard users continue at Next
+                if r.clicked() { st.wiz.step += 1; }
+            } else {
+                let r = ui.push_id("wiz-primary", |ui| theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting)).inner;
+                if moved && ui.memory(|m| m.focused()).is_none() { r.request_focus(); }
+                if r.clicked() {
                     st.wiz.starting = true; st.wiz.error = None;
                     let cfg = wizard_config(&st.wiz, be);
                     let pw = (st.wiz.dest_smb && !st.wiz.smb_pass.is_empty()).then(|| st.wiz.smb_pass.clone());
-                    if be.autostart_enabled() != st.wiz.autostart { if let Err(e) = be.set_autostart(st.wiz.autostart) { st.wiz.error = Some(tf("wizard.autostart_error", &[("error", &e)])); } }
+                    if be.autostart_enabled() != st.wiz.autostart { if let Err(e) = be.set_autostart(st.wiz.autostart) { st.wiz.error = Some(Msg::Fmt("wizard.autostart_error", e)); } }
                     be.finish_setup(cfg, pw);
                     st.wiz.smb_pass.clear();
                 }
@@ -259,23 +293,26 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
 }
 
-/// The destination test: button, spinner and its answer, always on screen below the form. The answer is a live region, so screen readers announce it.
+/// The destination test: button, spinner and its answer, always on screen below the form. The answer is ONE live-region label whose text
+/// changes (checking, result, hint), so a screen reader speaks each change; its height is capped so Back/Next never leave the window.
 fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    ui.horizontal_wrapped(|ui| {
-        if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), !st.wiz.probing && wizard_dest_filled(&st.wiz)).clicked() {
+    egui::ScrollArea::vertical().id_salt("wiz-test").max_height(88.0).auto_shrink([false, true]).show(ui, |ui| ui.horizontal_wrapped(|ui| {
+        // stays enabled while probing (a disabled button drops the keyboard focus); a click during a probe does nothing
+        if theme::button(ui, &t("common.test_connection"), egui::vec2(150.0, 36.0), wizard_dest_filled(&st.wiz)).clicked() && !st.wiz.probing {
             st.wiz.probe = None;
             // the password goes to the OS secret store first (mounting reads it from there), never into config.toml
             let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
-            match stored { Err(e) => st.wiz.probe = Some(Err(e)), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
+            match stored { Err(e) => st.wiz.probe = Some(Err(Msg::Raw(e))), Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
         }
-        if st.wiz.probing { ui.spinner(); announce(ui.label(t("common.checking"))); }
-        match &st.wiz.probe {
-            Some(Ok(())) => { announce(ui.colored_label(theme::GREEN, t("wizard.probe_ok"))); }
-            Some(Err(e)) => { announce(ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())]))); }
-            None if !st.wiz.probing => { announce(ui.label(theme::secondary(t("wizard.test_first")))); } // why Next is disabled
-            None => {}
-        }
-    });
+        if st.wiz.probing { ui.spinner(); }
+        let (text, col) = match &st.wiz.probe {
+            _ if st.wiz.probing => (t("common.checking").to_string(), theme::TEXT2),
+            Some(Ok(())) => (t("wizard.probe_ok").to_string(), theme::GREEN),
+            Some(Err(e)) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED),
+            None => (t("wizard.test_first").to_string(), theme::TEXT2), // why Next is disabled
+        };
+        ui.push_id("probe-status", |ui| announce(ui.label(egui::RichText::new(text).color(col))));
+    }));
 }
 
 /// Marks a label as a polite live region: a screen reader speaks it when its text changes or it appears.
@@ -284,17 +321,35 @@ fn announce(r: egui::Response) -> egui::Response { r.ctx.accesskit_node_builder(
 /// Gives a widget an accessible name that differs from its visible text (e.g. a row button that also says which project).
 fn named(r: egui::Response, name: String) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| b.set_label(name)); r }
 
-/// Reports a tab / sort button's selected state to assistive technology.
-fn selected(r: egui::Response, on: bool) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| b.set_selected(on)); r }
+/// A tab button: the Tab role carries "selected" on every platform (a Button role does not on macOS / Windows).
+fn tab_role(r: egui::Response, on: bool) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| { b.set_role(egui::accesskit::Role::Tab); b.set_selected(on); }); r }
 
-/// A field that receives keyboard focus scrolls into view.
-fn focus_visible(r: egui::Response) -> egui::Response { if r.gained_focus() { r.scroll_to_me(None); } r }
+/// One choice of a group (the sort order): the RadioButton role carries its on/off state on every platform.
+fn choice_role(r: egui::Response, on: bool) -> egui::Response { r.ctx.accesskit_node_builder(r.id, |b| { b.set_role(egui::accesskit::Role::RadioButton); b.set_toggled(if on { egui::accesskit::Toggled::True } else { egui::accesskit::Toggled::False }); }); r }
+
+/// True when a widget lies (partly) outside what its scroll area shows: `interact_rect` is the widget's rect clipped to the visible part.
+fn hidden_by_scroll(rect: egui::Rect, interact: egui::Rect) -> bool {
+    let shown = rect.intersect(interact);
+    !(shown.is_positive() && (shown.size() - rect.size()).abs().max_elem() < 1.0)
+}
+
+/// Call first inside a scroll area's content: when keyboard focus moved to a widget the area hides, scroll it into view.
+/// One rule for every widget, so no widget has to remember it (chrome outside the area is always fully visible, so it never matches).
+fn follow_focus(ui: &egui::Ui, seen: &mut Option<egui::Id>) {
+    let now = ui.memory(|m| m.focused());
+    if now == *seen { return; }
+    *seen = now;
+    if let Some(r) = now.and_then(|id| ui.ctx().read_response(id)) {
+        if r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { r.scroll_to_me(None); }
+    }
+}
 
 fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     if st.wiz.root.is_empty() { if let Some(d) = be.default_developer_root() { st.wiz.root = d.display().to_string(); } }
     // the footer (test strip + Back/Next) is drawn after the form; its height from the last frame is reserved here
     let body_h = (ui.available_height() - st.foot_h).max(80.0);
     egui::ScrollArea::vertical().id_salt("wizard").max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+        follow_focus(ui, &mut st.focus_seen);
         match st.wiz.step {
             0 => {
                 theme::card(ui, |ui| {
@@ -335,7 +390,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19)).labelled_by(l.id); });
                 ui.checkbox(&mut st.wiz.autostart, t("common.autostart"));
                 ui.label(theme::secondary(t("wizard.pin_hint")));
-                if let Some(e) = &st.wiz.error { announce(ui.colored_label(theme::RED, e)); }
+                if let Some(e) = &st.wiz.error { announce(ui.colored_label(theme::RED, e.text())); }
             }),
         }
     });
@@ -388,7 +443,7 @@ fn main_header(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             for (tab, key) in [(Tab::Dashboard, "tab.dashboard"), (Tab::Settings, "tab.settings"), (Tab::Logs, "tab.logs")] {
                 let on = st.tab == tab;
                 let r = if on { theme::primary(ui, &t(key), egui::vec2(110.0, 36.0), true) } else { theme::button(ui, &t(key), egui::vec2(110.0, 36.0), true) };
-                if selected(r, on).clicked() { st.tab = tab; }
+                if tab_role(r, on).clicked() { st.tab = tab; }
             }
         };
         let pill = |ui: &mut egui::Ui| {
@@ -430,13 +485,14 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         let l = ui.label(theme::secondary(t("dashboard.search"))); ui.add(egui::TextEdit::singleline(&mut st.filter).desired_width(w).margin(egui::Margin::symmetric(8, 6))).labelled_by(l.id);
         ui.add_space(10.0);
         ui.label(theme::secondary(t("dashboard.sort")));
-        for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = ui.selectable_value(&mut st.sort, v, t(key)); selected(r, st.sort == v); }
+        for (v, key) in [(Sort::Name, "dashboard.sort_name"), (Sort::State, "dashboard.sort_state"), (Sort::Recent, "dashboard.sort_recent")] { let r = ui.selectable_value(&mut st.sort, v, t(key)); choice_role(r, st.sort == v); }
     });
     let mut rows: Vec<_> = s.projects.iter().filter(|p| st.filter.is_empty() || p.name.to_lowercase().contains(&st.filter.to_lowercase())).collect();
     match st.sort { Sort::Name => rows.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())), Sort::State => rows.sort_by(|a, b| a.state.cmp(&b.state).then(a.name.cmp(&b.name))), Sort::Recent => rows.sort_by(|a, b| b.last_active.cmp(&a.last_active)) }
     let root = be.config().map(|c| c.developer_root);
     let now = be.now();
     egui::ScrollArea::vertical().id_salt("dashboard").auto_shrink([false, false]).show(ui, |ui| theme::card(ui, |ui| {
+        follow_focus(ui, &mut st.focus_seen);
         if rows.is_empty() { ui.label(theme::secondary(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") })); }
         ui.spacing_mut().button_padding = egui::vec2(9.0, 6.0);
         let wide = ui.available_width() >= grid_need(ui, &rows, now, root.is_some()); // the grid only when its columns fit; otherwise each project is a wrapping block, nothing clips
@@ -479,10 +535,13 @@ fn grid_need(ui: &egui::Ui, rows: &[&devcloud_core::core::ProjectInfo], now: u64
 
 fn project_buttons(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend, p: &devcloud_core::core::ProjectInfo, working: bool, root: &Option<PathBuf>) {
     let nm = |key: &str, r: egui::Response| named(r, tf("common.named", &[("action", &t(key)), ("name", &p.name)]));
-    if p.pinned { if nm("project.unpin", ui.button(t("project.unpin"))).clicked() { be.request("pin", Request::Unpin { project: p.name.clone() }); } } else if nm("project.pin", ui.button(t("project.pin"))).clicked() { be.request("pin", Request::Pin { project: p.name.clone() }); }
-    if nm("project.evict", ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict")))).clicked() { st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
-    if nm("project.restore", ui.add_enabled(p.state == "EVICTED" && !working, egui::Button::new(t("project.restore")))).clicked() { st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
-    if let Some(r) = root { if nm("project.open", ui.add_enabled(p.state != "EVICTED", egui::Button::new(t("project.open")))).clicked() { be.open_folder(&r.join(&p.name)); } }
+    let pin = if p.pinned { nm("project.unpin", ui.button(t("project.unpin"))) } else { nm("project.pin", ui.button(t("project.pin"))) };
+    // Evict / Restore go disabled once clicked, which drops the keyboard focus: it moves to the always-enabled Pin button of the same row
+    if st.refocus.as_deref() == Some(p.name.as_str()) { pin.request_focus(); st.refocus = None; }
+    if pin.clicked() { be.request("pin", if p.pinned { Request::Unpin { project: p.name.clone() } } else { Request::Pin { project: p.name.clone() } }); }
+    if nm("project.evict", ui.add_enabled(p.state == "LOCAL" && !working && !p.pinned, egui::Button::new(t("project.evict")))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("evict:{}", p.name)); be.request(&format!("evict:{}", p.name), Request::EvictNow { project: p.name.clone() }); }
+    if nm("project.restore", ui.add_enabled(p.state == "EVICTED" && !working, egui::Button::new(t("project.restore")))).clicked() { st.refocus = Some(p.name.clone()); st.busy.insert(format!("restore:{}", p.name)); be.request(&format!("restore:{}", p.name), Request::HydrateNow { project: p.name.clone() }); }
+    if let Some(r) = root { if nm("project.open", ui.add_enabled(matches!(p.state.as_str(), "LOCAL" | "MIRRORING"), egui::Button::new(t("project.open")))).clicked() { be.open_folder(&r.join(&p.name)); } }
 }
 
 fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
@@ -497,6 +556,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     let mut d = st.draft.clone().unwrap();
     let body_h = (ui.available_height() - 64.0).max(100.0);
     egui::ScrollArea::vertical().id_salt("settings").max_height(body_h).auto_shrink([false, false]).show(ui, |ui| {
+        follow_focus(ui, &mut st.focus_seen);
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.folders")));
             let mut root = d.cfg.developer_root.display().to_string();
@@ -529,24 +589,25 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let has = be.has_smb_password(&d.smb_server, &d.smb_user);
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!d.smb_pass.is_empty(), egui::Button::new(t("settings.save_pw"))).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, t("settings.pw_saved_banner").into())); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, e)) } }
-                    if ui.add_enabled(has, egui::Button::new(t("settings.delete_pw"))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, e)); } }
+                    if ui.add_enabled(!d.smb_pass.is_empty(), egui::Button::new(t("settings.save_pw"))).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(e) => st.banner = Some((false, Msg::Raw(e))) } }
+                    if ui.add_enabled(has, egui::Button::new(t("settings.delete_pw"))).clicked() { if let Err(e) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Raw(e))); } }
                 });
             }
             ui.horizontal_wrapped(|ui| {
-                if ui.add_enabled(!st.busy.contains("probe"), egui::Button::new(t("common.test_connection"))).clicked() {
+                // stays enabled while probing (a disabled button drops the keyboard focus); a click during a probe does nothing
+                if ui.add(egui::Button::new(t("common.test_connection"))).clicked() && !st.busy.contains("probe") {
                     st.probe_result = None;
                     apply_draft(&mut d);
                     let stored = if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() { be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) } else { Ok(()) };
-                    match stored { Err(e) => st.probe_result = Some(Err(e)), Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
+                    match stored { Err(e) => st.probe_result = Some(Err(Msg::Raw(e))), Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
                 }
                 if st.busy.contains("probe") { ui.spinner(); }
-                match &st.probe_result { Some(Ok(())) => { announce(ui.colored_label(theme::GREEN, t("common.connected"))); } Some(Err(e)) => { announce(ui.colored_label(theme::RED, tf("common.failed", &[("error", e.as_str())]))); } None => {} }
+                match &st.probe_result { Some(Ok(())) => { announce(ui.colored_label(theme::GREEN, t("common.connected"))); } Some(Err(e)) => { announce(ui.colored_label(theme::RED, tf("common.failed", &[("error", e.text().as_str())]))); } None => {} }
             });
         });
         theme::card(ui, |ui| {
             ui.label(theme::title(t("settings.system")));
-            if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, e)); d.autostart = be.autostart_enabled(); } }
+            if ui.checkbox(&mut d.autostart, t("common.autostart")).changed() { if let Err(e) = be.set_autostart(d.autostart) { st.banner = Some((false, Msg::Raw(e))); d.autostart = be.autostart_enabled(); } }
             if language_row(ui, be) { d.cfg.language = i18n::preference(); }
         });
         theme::card(ui, |ui| {
@@ -572,7 +633,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             apply_draft(&mut d);
             let mut ok = true;
             if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() {
-                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(e) => { st.banner = Some((false, e)); ok = false; } }
+                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(e) => { st.banner = Some((false, Msg::Raw(e))); ok = false; } }
             }
             if ok {
             if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
@@ -601,7 +662,8 @@ fn apply_draft(d: &mut SettingsDraft) {
 }
 
 fn logs(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    let lines: Vec<String> = be.logs().iter().map(log_line).collect();
+    let parts: Vec<(String, String)> = be.logs().iter().map(log_parts).collect();
+    let lines: Vec<String> = parts.iter().map(|(s, w)| format!("{s}  {w}")).collect();
     let now = ui.input(|i| i.time);
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
@@ -611,7 +673,8 @@ fn logs(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 if now < st.copied_until { ui.colored_label(theme::GREEN, t("common.copied")); ui.ctx().request_repaint_after(std::time::Duration::from_millis(300)); }
             });
         });
-        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| { for l in &lines { ui.label(egui::RichText::new(l).monospace().color(theme::TEXT2)); } });
+        // the timestamp (Latin, monospace) and the message (any script, the UI font chain) are separate labels: one mixed-font label overlapped its own wrapped lines
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| { for (stamp, what) in &parts { ui.horizontal_top(|ui| { ui.label(egui::RichText::new(stamp).monospace().color(theme::TEXT2)); ui.add(egui::Label::new(egui::RichText::new(what).color(theme::TEXT2)).wrap()); }); } });
     });
 }
 
@@ -703,14 +766,15 @@ mod tests {
         let long = "gio: smb://kim@nas.invalid/backup: volume doesn't exist or is not mounted, check that the NAS is switched on and reachable";
         let mut wst = UiState::new();
         wst.wiz.step = 2; wst.wiz.dest_smb = true; wst.wiz.smb_server = "nas".into(); wst.wiz.smb_share = "backup".into();
-        wst.wiz.probe = Some(Err(long.into()));
+        wst.wiz.probe = Some(Err(Msg::Raw(long.into())));
         assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_err") > 8);
+        assert!(wst.foot_h < 180.0, "a long probe error must not grow the footer past its cap: {}", wst.foot_h);
         wst.wiz.probe = None;
         assert!(render(&mut wst, &Fake { configured: false, ..Default::default() }, 880, 620, "r2_wizard_smb_hint") > 8);
         let snap = be.snap.as_mut().unwrap();
         snap.projects = vec![project("developer-cloud-public-website", "LOCAL", true, 300), project("my-company-internal-tools-monorepo", "EVICTING", false, 400), project("alpha", "EVICTED", true, 90_000)];
         let mut st = UiState::new();
-        st.banner = Some((false, format!("Something went wrong: {long} {long}")));
+        st.banner = Some((false, Msg::Raw(format!("Something went wrong: {long} {long}"))));
         assert!(render(&mut st, &be, 880, 620, "r2_dashboard_banner") > 12);
         st.tab = Tab::Settings;
         assert!(render(&mut st, &be, 880, 620, "r2_settings_banner") > 12);
@@ -729,7 +793,7 @@ mod tests {
         let mut st = UiState::new();
         for step in 0..4 { st.wiz.step = step; assert!(st.wants_all_scripts(false), "wizard step {step}"); }
         assert!(!st.wants_all_scripts(true), "plain dashboard needs only the UI language");
-        st.banner = Some((false, "x".into()));
+        st.banner = Some((false, Msg::Raw("x".into())));
         assert!(st.wants_all_scripts(true), "an error banner can carry OS text in any script");
         st.banner = None; st.tab = Tab::Settings;
         assert!(st.wants_all_scripts(true));
@@ -756,6 +820,25 @@ mod tests {
     }
 
     #[test]
+    fn stored_messages_follow_a_language_switch() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let m = Msg::Coded(Some("changed".into()), String::new());
+        i18n::set_language("en");
+        let en = m.text();
+        i18n::set_language("de");
+        assert_ne!(m.text(), en, "a stored result is localized when drawn, not when it arrived");
+        i18n::set_language("en");
+    }
+
+    #[test]
+    fn scroll_follows_only_widgets_the_area_hides() {
+        let r = egui::Rect::from_min_size(egui::pos2(10.0, 500.0), egui::vec2(100.0, 30.0));
+        assert!(hidden_by_scroll(r, egui::Rect::NOTHING), "clipped away entirely");
+        assert!(hidden_by_scroll(r, egui::Rect::from_min_size(egui::pos2(10.0, 500.0), egui::vec2(100.0, 12.0))), "half clipped");
+        assert!(!hidden_by_scroll(r, r), "fully visible");
+    }
+
+    #[test]
     fn helpers_behave() {
         let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert_eq!(ago(1000, 1000), t("time.just_now"));
@@ -779,6 +862,6 @@ mod tests {
         absorb(&mut st, &be, Notice { label: "save_restore".into(), ok: true, code: None, message: "{\"restart_required\":true}".into() });
         assert!(st.restart_needed && st.root_switch.is_none());
         absorb(&mut st, &be, Notice { label: "probe".into(), ok: false, code: None, message: "nope".into() });
-        assert_eq!(st.wiz.probe, Some(Err("nope".into())));
+        assert_eq!(st.wiz.probe.as_ref().map(|r| r.clone().map_err(|m| m.text())), Some(Err("nope".into())));
     }
 }

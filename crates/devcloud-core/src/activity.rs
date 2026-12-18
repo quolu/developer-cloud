@@ -44,6 +44,8 @@ impl Activity {
         self.0.execute("UPDATE projects SET last_active=?2 WHERE name=?1", params![n, now as i64])?;
         Ok(())
     }
+    /// Forgets a project whose folder is gone (renamed or deleted); its archive, if any, is not touched.
+    pub fn forget(&self, n: &str) -> Result<()> { self.0.execute("DELETE FROM projects WHERE name=?1", params![n])?; Ok(()) }
     pub fn set_state(&self, n: &str, s: State) -> Result<()> { self.0.execute("UPDATE projects SET state=?2 WHERE name=?1", params![n, s.s()])?; Ok(()) }
     pub fn set_mirror(&self, n: &str, fp: &str, sha: &str) -> Result<()> { self.0.execute("UPDATE projects SET fingerprint=?2, remote_sha=?3 WHERE name=?1", params![n, fp, sha])?; Ok(()) }
     pub fn set_pinned(&self, n: &str, on: bool, now: u64) -> Result<()> { self.ensure(n, now)?; self.0.execute("UPDATE projects SET pinned=?2 WHERE name=?1", params![n, on as i64])?; Ok(()) }
