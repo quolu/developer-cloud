@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- Linux: mounting a password-protected share answers the prompts gio actually prints (it asks only Domain and Password when the URL names the user), so the password no longer lands in the domain prompt.
 - An open window no longer redraws while nothing changes (macOS idled at 9.4 % of a core): the idle wake-up is 10 s instead of 500 ms, and the engine status reaches the window only when it changed. `DEVCLOUD_TRACE=1` prints one line per frame.
 - Windows: "delete saved password" removes the server's Credential Manager entry only when it belongs to that user.
 - Windows restore after a cut-off earlier restore (live deploy): a placeholder that already holds part or all of the tree is merged into (never replaced; a differing file keeps the archive copy in recovered/), callers that waited during a failed restore no longer each start another full extract, a leftover extract is deleted instead of reported as possible user data, and a partial folder is never adopted as LOCAL.
