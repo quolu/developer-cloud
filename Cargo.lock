@@ -853,6 +853,7 @@ dependencies = [
  "gate-macos",
  "gate-windows",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1388,6 +1389,7 @@ version = "2.0.0"
 dependencies = [
  "devcloud-core",
  "libc",
+ "tempfile",
 ]
 
 [[package]]

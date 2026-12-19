@@ -21,12 +21,17 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
-    container: rust:1-bookworm # glibc 2.36 baseline: binaries built here run on Debian 12 / Ubuntu 22.04 and newer
+    container: { image: "rust:1-bookworm", options: "--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined" } # FUSE for the gate test below; built on Debian 12; check-glibc.sh keeps the binaries at GLIBC_2.35 or older, so they also run on Ubuntu 22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
+      - name: Real FUSE gate end to end (evict, read, write-first, symlink, exec, git)
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends fuse3
+          cargo build --release --locked -p devcloud
+          DEVCLOUD_BIN=target/release/devcloud sh scripts/e2e-linux.sh
       - run: sh packaging/linux/package.sh
       - name: Packaged binaries need no glibc newer than the baseline
         run: sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud

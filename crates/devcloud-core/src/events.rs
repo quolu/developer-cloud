@@ -10,7 +10,6 @@ pub enum Event {
     ProjectStateChanged { project: String, state: String },
     /// `code` is Error::code(); the app localizes by it and keeps `message` as the detail.
     Error { project: String, message: String, #[serde(default)] code: String },
-    StatsUpdated,
     ConfigUpdated,
     PausedChanged { paused: bool },
     ShowDashboard,
@@ -46,7 +45,7 @@ pub fn redact(s: &str) -> String {
 impl EventBus {
     pub fn emit(&self, e: Event) {
         let mut g = self.0.lock().unwrap();
-        if !matches!(e, Event::StatsUpdated) {
+        {
             if g.logs.len() == LOG_LINES { g.logs.pop_front(); }
             if g.entries.len() == LOG_LINES { g.entries.pop_front(); }
             let clean = match &e { Event::Error { project, message, code } => Event::Error { project: project.clone(), message: redact(message), code: code.clone() }, other => other.clone() };

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 cargo build --release -p devcloud-app -p devcloud
 V=$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//'); A=$(uname -m); N=developer-cloud-$V-linux-$A
 D=dist/$N; rm -rf "$D"; mkdir -p "$D"
-cp target/release/devcloud-app target/release/devcloud LICENSE packaging/linux/devcloud.service "$D/"
+cp target/release/devcloud-app target/release/devcloud LICENSE packaging/notices/* packaging/linux/devcloud.service "$D/"
 target/release/devcloud-app --write-icon 256 "$D/devcloud.png"
 cat > "$D/devcloud.desktop" <<EOF
 [Desktop Entry]

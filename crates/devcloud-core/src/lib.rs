@@ -1,4 +1,4 @@
-//! devcloud-core: Port P2. Single-latest-copy tar.zst mirror, activity DB, SafetyGuard, single-flight hydration.
+//! devcloud-core: Port P2. Single-latest-copy tar.zst mirror, activity DB, SafetyGuard, single-flight hydration. Contract: docs/architecture.md.
 pub mod activity;
 pub mod archive;
 pub mod config;

@@ -1,4 +1,4 @@
-//! Port P6 OsDesktopIntegration + P4 HostCredentialStore: folder picker, file manager, autostart, secret store. One small function each; per-OS code is cfg-gated.
+//! Port P6 OsDesktopIntegration + P4 HostCredentialStore: folder picker, file manager, autostart, secret store. One small function each; per-OS code is cfg-gated. Contract: docs/architecture.md.
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use crate::i18n::t;
@@ -70,7 +70,11 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 
 fn service(server: &str) -> String { format!("devcloud-smb:{server}") }
 
+/// The one P4 key: the trimmed host and user. Every store/has/get/delete goes through it, so a pasted trailing space never splits the entry.
+fn key(server: &str, user: &str) -> (String, String) { (server.trim().to_string(), user.trim().to_string()) }
+
 pub fn store_smb_password(server: &str, user: &str, pw: &str) -> Result<(), String> {
+    let (server, user) = &key(server, user);
     keyring::Entry::new(&service(server), user).and_then(|e| e.set_password(pw)).map_err(|e| { eprintln!("secret store: {e}"); t("err.secret_store") })?;
     #[cfg(windows)] win_cred::write(server, user, pw)?;
     Ok(())
@@ -78,9 +82,12 @@ pub fn store_smb_password(server: &str, user: &str, pw: &str) -> Result<(), Stri
 
 pub fn has_smb_password(server: &str, user: &str) -> bool { get_smb_password(server, user).is_some() }
 
-pub fn get_smb_password(server: &str, user: &str) -> Option<String> { keyring::Entry::new(&service(server), user).ok()?.get_password().ok() }
+pub fn get_smb_password(server: &str, user: &str) -> Option<String> { let (server, user) = key(server, user);
+    match keyring::Entry::new(&service(&server), &user).ok()?.get_password() { Ok(p) => Some(p), Err(keyring::Error::NoEntry) => None, Err(e) => { eprintln!("secret store: {e}"); None } } // locked or unavailable is logged, not "not saved" in silence
+}
 
 pub fn delete_smb_password(server: &str, user: &str) -> Result<(), String> {
+    let (server, user) = &key(server, user);
     #[cfg(windows)] win_cred::delete(server, user)?;
     match keyring::Entry::new(&service(server), user).and_then(|e| e.delete_credential()) { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(e) => { eprintln!("secret store: {e}"); Err(t("err.secret_store")) } }
 }
@@ -138,8 +145,10 @@ mod win_cred {
 
 #[cfg(test)]
 mod tests {
-    use super::same_user;
-    /// fox (RC13 live deploy): deleting one user's saved password must not remove another user's credential for the same server.
+    use super::{key, same_user};
+    #[test]
+    fn p4_key_is_trimmed_for_every_caller() { assert_eq!(key(" nas.local ", "kim "), ("nas.local".into(), "kim".into())); }
+    /// Deleting one user's saved password must not remove another user's credential for the same server.
     #[test]
     fn credential_is_deleted_only_for_its_own_user() {
         assert!(same_user("alice", "alice") && same_user("Kim", "kim"));

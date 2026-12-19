@@ -37,7 +37,7 @@ impl WindowsGate {
         let shared = Arc::new(Shared { root_norm, scanners, hydrate: OnceLock::new(), waiters: Waiters::default() });
         *SHARED.lock().unwrap() = Some(shared.clone());
         let w = wide(root);
-        let (name, ver): (Vec<u16>, Vec<u16>) = ("DeveloperCloud\0".encode_utf16().collect(), "0.1\0".encode_utf16().collect());
+        let (name, ver): (Vec<u16>, Vec<u16>) = ("DeveloperCloud\0".encode_utf16().collect(), concat!(env!("CARGO_PKG_VERSION"), "\0").encode_utf16().collect());
         unsafe {
             let reg = CF_SYNC_REGISTRATION { StructSize: std::mem::size_of::<CF_SYNC_REGISTRATION>() as u32, ProviderName: PCWSTR(name.as_ptr()), ProviderVersion: PCWSTR(ver.as_ptr()), ..Default::default() };
             let mut pol = CF_SYNC_POLICIES { StructSize: std::mem::size_of::<CF_SYNC_POLICIES>() as u32, ..Default::default() };
@@ -133,7 +133,7 @@ impl OsTransparentGate for WindowsGate {
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
         // 1. fill the placeholder with the verified folder (same volume: renames only). The placeholder may already hold part or all of this tree (an earlier restore was
-        // cut off after filling it): merge, never replace, and keep a differing file's staged copy in recovered/ (fox, RC13 live deploy)
+        // cut off after filling it): merge, never replace, and keep a differing file's staged copy in recovered/
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let rec = staged.parent().unwrap_or(staged).join("recovered").join(format!("{name}-{}-restore", devcloud_core::core::now()));
         devcloud_core::core::merge_into(staged, dir, &rec)?;

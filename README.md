@@ -20,8 +20,8 @@
 
 1. Download the package for your system from the [releases page](https://github.com/quolu/developer-cloud/releases) (or build it, see below).
 2. Start **Developer Cloud**:
-   - **Linux** (Debian 12 / Ubuntu 22.04 or newer, glibc 2.36 or newer): unpack the tarball, run `./install.sh`, then start *Developer Cloud* from your menu. The tray icon needs a StatusNotifier host (KDE; GNOME with the AppIndicator extension).
-   - **macOS**: copy `Developer Cloud.app` to Applications and open it. It lives in the menu bar.
+   - **Linux** (Debian 12 / Ubuntu 22.04 or newer, glibc 2.35 or newer): unpack the tarball, run `./install.sh`, then start *Developer Cloud* from your menu. The tray icon needs a StatusNotifier host (KDE; GNOME with the AppIndicator extension).
+   - **macOS** (12 or newer, Apple silicon and Intel): unzip, drag `Developer Cloud.app` to Applications and open it. It lives in the menu bar. The zip also holds the `devcloud` command; copy it to `/usr/local/bin` if you want it. The release is signed with a Developer ID and notarized, so it opens without a Gatekeeper warning.
    - **Windows**: unzip and run `DeveloperCloud.exe`. It lives in the notification area.
 3. The setup wizard asks for your projects folder, where idle folders should go (a folder, or an SMB share with a *Test connection* button) and how long "idle" is. About two minutes.
 4. Leave it running. The dashboard shows how much space was freed and lets you pin, evict or restore a project by hand, or pause eviction. Pausing only stops background eviction: opening an evicted folder still restores it.
@@ -37,11 +37,11 @@ The config lives in your per-user config folder (`~/.config/devcloud`, `~/Librar
 
 ## Languages
 
-The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language (English when your system language has no catalog). Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS. To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
+The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language (English when your system language has no catalog). Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS, with egui's small built-in fallback fonts bundled under their own licences (see [third-party notices](packaging/notices/THIRD_PARTY_NOTICES.txt)). To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
 
 ## macOS permissions, honestly
 
-macOS treats the local mount that stands in for an evicted folder as a *network volume*. The first time each app (Terminal, Xcode, an editor, an AI tool) opens an evicted folder, macOS asks once whether that app may access network volumes. Choose Allow; macOS remembers it per app. Developer Cloud itself keeps one stable code signature across updates (when you use a Developer ID build), so it is not asked again after an upgrade.
+macOS treats the local mount that stands in for an evicted folder as a *network volume*. The first time each app (Terminal, Xcode, an editor, an AI tool) opens an evicted folder, macOS asks once whether that app may access network volumes. Choose Allow; macOS remembers it per app. The release build keeps one stable Developer ID signature across updates, so it is not asked again after an upgrade (a build you make yourself is ad-hoc signed and is asked again after every rebuild).
 
 - A background helper (a launchd job, a script run by another service) gets no prompt and is refused. Allow it under System Settings > Privacy & Security (Network Volumes, or Full Disk Access).
 - A Finder window that shows an evicted folder closes (or jumps to the parent folder) when the folder is restored, because the network volume it shows is replaced by the real folder; reopen it.
@@ -57,7 +57,7 @@ OS gate: FUSE | WebDAV | Cloud Filter ──────────────
                                                           your archive folder / share
 ```
 
-Idle time comes from Developer Cloud's own activity database plus the newest file time in the tree, not from OS access times; a busy folder restarts its idle clock. The design notes are in `docs/`.
+Idle time comes from Developer Cloud's own activity database plus the newest file time in the tree, not from OS access times; a busy folder restarts its idle clock. The design notes are in `docs/` (start with `docs/architecture.md`).
 
 ## Build and test
 
@@ -80,4 +80,4 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 - After a restore, anything written while it ran is kept: in the project, or in `<state folder's staging>/recovered/` when the name was taken. A `...-evict` folder there is a project folder that changed after it was archived and was kept instead of deleted. A `...-leftover` folder there is only a cut-off restore copy (delete it when the project folder is complete); other folders hold your files.
 - Clean-room implementation under the MIT license; other projects (e.g. nextcloud/desktop cfapi) were read for behavior only.
 
-License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).
+License: [MIT](LICENSE) (bundled font notices: [packaging/notices/THIRD_PARTY_NOTICES.txt](packaging/notices/THIRD_PARTY_NOTICES.txt)). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).

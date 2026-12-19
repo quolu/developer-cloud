@@ -1,7 +1,7 @@
 #!/bin/sh
-# Fails when a packaged Linux binary needs a GLIBC symbol newer than the build baseline (Debian 12 = glibc 2.36).
+# Fails when a packaged Linux binary needs a GLIBC symbol newer than the build baseline (Ubuntu 22.04 = glibc 2.35; the build runs on Debian 12, glibc 2.36).
 set -eu
-MAX=${GLIBC_MAX:-2.36}
+MAX=${GLIBC_MAX:-2.35}
 for f in "$@"; do
   objdump -T "$f" >/dev/null # a missing or unreadable binary must fail, not pass as "none"
   v=$(objdump -T "$f" | grep -o 'GLIBC_[0-9][0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)

@@ -1,25 +1,77 @@
 name: Release
-# Push a tag like v2.0.0: builds the three packages and attaches them to a GitHub release.
-# The macOS app is ad-hoc signed here. Official builds are signed and notarized by the maintainer with packaging/macos/build-app.sh --sign.
+# Push a tag like v2.0.0: builds the three packages, attaches them to a GitHub release, then adds SHA256SUMS.
+# Run it by hand (workflow_dispatch) to get the same packages as workflow artifacts without touching any Release.
+# macOS is built, signed (Developer ID, hardened runtime), notarized and stapled on the self-hosted release Mac; it never uploads an unsigned build.
 on:
   push: { tags: ["v*"] }
+  workflow_dispatch:
 permissions: { contents: write }
 env: { CARGO_TERM_COLOR: always }
 
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  container: "rust:1-bookworm", build: "sh packaging/linux/package.sh && sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud", files: "dist/*.tar.gz" }
-          - { os: macos-latest,   build: "sh packaging/macos/build-app.sh && ditto -c -k --keepParent 'dist/Developer Cloud.app' dist/DeveloperCloud-macos.zip", files: "dist/DeveloperCloud-macos.zip" }
-          - { os: windows-latest, build: "powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1", files: "dist/*.zip" }
+          - { os: ubuntu-latest,  container: "rust:1-bookworm", build: "sh packaging/linux/package.sh && sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud", files: "dist/*.tar.gz", artifact: linux }
+          - { os: windows-latest, build: "powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1", files: "dist/*.zip", artifact: windows }
     runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }} # Linux only: Debian 12 (glibc 2.36) baseline
+    container: ${{ matrix.container }} # Linux only: built on Debian 12 (glibc 2.36); check-glibc.sh keeps the binaries at GLIBC_2.35 for Ubuntu 22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: ${{ matrix.build }}
-      - uses: softprops/action-gh-release@v2
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with: { files: "${{ matrix.files }}", generate_release_notes: true }
+      - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with: { name: "package-${{ matrix.artifact }}", path: "${{ matrix.files }}" }
+
+  macos:
+    runs-on: [self-hosted, macOS, devcloud-release]
+    env: { SIGN_IDENTITY: "${{ vars.MACOS_SIGN_IDENTITY }}" } # certificate SHA-1 of the Developer ID identity in the runner user's login keychain
+    steps:
+      - uses: actions/checkout@v4
+      - name: Signing identity and notary profile must exist (fail before building)
+        run: |
+          [ -n "$SIGN_IDENTITY" ] || { echo "::error::repository variable MACOS_SIGN_IDENTITY is not set"; exit 1; }
+          security find-identity -v -p codesigning | grep -q "$SIGN_IDENTITY" || { echo "::error::signing identity not found in the runner's keychain"; exit 1; }
+          xcrun notarytool history --keychain-profile devcloud-notary >/dev/null || { echo "::error::notarytool keychain profile devcloud-notary not found"; exit 1; }
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - name: Universal (arm64 + x86_64) app and CLI, signed with the hardened runtime
+        run: sh packaging/macos/build-app.sh --universal --sign "$SIGN_IDENTITY"
+      - name: Notarize
+        run: |
+          sh packaging/macos/zip.sh dist/notarize.zip
+          xcrun notarytool submit dist/notarize.zip --keychain-profile devcloud-notary --wait | tee dist/notary.log
+          grep -q "status: Accepted" dist/notary.log || { echo "::error::notarization was not accepted"; exit 1; }
+          rm dist/notarize.zip dist/notary.log
+      - name: Staple and check Gatekeeper
+        run: |
+          xcrun stapler staple "dist/Developer Cloud.app"
+          xcrun stapler validate "dist/Developer Cloud.app"
+          spctl -a -vv -t exec "dist/Developer Cloud.app"
+          lipo -archs "dist/Developer Cloud.app/Contents/MacOS/devcloud-app" dist/devcloud
+      - name: Zip (version in the name)
+        run: sh packaging/macos/zip.sh "dist/DeveloperCloud-$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//')-macos-universal.zip"
+      - if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with: { files: "dist/DeveloperCloud-*-macos-universal.zip", generate_release_notes: true }
+      - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with: { name: package-macos, path: "dist/DeveloperCloud-*-macos-universal.zip" }
+
+  checksums:
+    needs: [build, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --dir assets --pattern '*.tar.gz' --pattern '*.zip'
+          (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "${{ github.ref_name }}" --repo "${{ github.repository }}" assets/SHA256SUMS --clobber

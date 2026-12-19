@@ -108,7 +108,7 @@ impl Msg {
 }
 
 #[derive(Clone)]
-struct SettingsDraft { cfg: Config, scanners: String, pins: String, idle_hours: u64, smb_pass: String, smb_server: String, smb_user: String, smb_share: String, smb_mount: String, autostart: bool }
+struct SettingsDraft { cfg: Config, scanners: String, pins: String, idle_hours: u64, /** idle_hours as loaded: apply_draft keeps idle_secs unless the user changed it (a 30 min setting is not rounded) */ idle_hours0: u64, /** (server, user) -> saved? asked once per key, not per frame */ pw_state: Option<((String, String), bool)>, smb_pass: String, smb_server: String, smb_user: String, smb_share: String, smb_mount: String, autostart: bool }
 
 impl UiState {
     /// The language picker lists every language by its own name, so its scripts need fonts while it is on screen.
@@ -205,7 +205,7 @@ fn log_parts(e: &LogEntry) -> (String, String) {
         Event::Error { project, message, code } if code == "recovered_changed" => tf("log.recovered_changed", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_partial" => tf("log.recovered_partial", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
-        Event::ConfigUpdated | Event::StatsUpdated => t("log.config_updated"),
+        Event::ConfigUpdated => t("log.config_updated"),
         Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
         Event::ShowDashboard => t("log.dashboard"),
     };
@@ -719,7 +719,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         let mount = cfg.mount.as_ref().and_then(|m| m.mountpoint.as_ref()).map(|p| p.display().to_string()).unwrap_or_else(share::default_mount_point);
         let sub = if srv.is_empty() { String::new() } else { share::sub_of(Os::current(), &srv, &share, &usr, &mount, &share::runtime_dir(), &cfg.remote_root) };
         let share = if sub.is_empty() { share } else { format!("{share}/{sub}") };
-        st.draft = Some(SettingsDraft { scanners: cfg.scanner_images.join(", "), pins: cfg.pins.join(", "), idle_hours: (cfg.idle_secs / 3600).max(1), smb_pass: String::new(), smb_server: srv, smb_user: usr, smb_share: share, smb_mount: mount, autostart: be.autostart_enabled(), cfg });
+        st.draft = Some(SettingsDraft { scanners: cfg.scanner_images.join(", "), pins: cfg.pins.join(", "), idle_hours: (cfg.idle_secs / 3600).max(1), idle_hours0: (cfg.idle_secs / 3600).max(1), pw_state: None, smb_pass: String::new(), smb_server: srv, smb_user: usr, smb_share: share, smb_mount: mount, autostart: be.autostart_enabled(), cfg });
     }
     let mut d = st.draft.clone().unwrap();
     let body_h = (ui.available_height() - 64.0).max(100.0);
@@ -737,7 +737,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         theme::card(ui, |ui| {
             ui.label(theme::title(t("common.rules")));
             ui.horizontal(|ui| { let l = ui.label(t("settings.idle_after")); fixed(ui, "set-idle", |ui| ui.add(egui::DragValue::new(&mut d.idle_hours).range(1..=24 * 365))).labelled_by(l.id); ui.label(t("common.hours")); });
-            ui.horizontal(|ui| { let l = ui.label(t("settings.compression")); fixed(ui, "set-zstd", |ui| ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=19))).labelled_by(l.id); });
+            ui.horizontal(|ui| { let l = ui.label(t("settings.compression")); fixed(ui, "set-zstd", |ui| ui.add(egui::DragValue::new(&mut d.cfg.zstd_level).range(1..=22))).labelled_by(l.id); });
             field(ui, "set-pins", t("settings.pins"), &mut d.pins, false);
             #[cfg(not(target_os = "macos"))]
             { field(ui, "set-scanners", t("settings.scanners"), &mut d.scanners, false); ui.label(theme::secondary(t("settings.scanners_note"))); }
@@ -754,11 +754,13 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             #[cfg(target_os = "macos")]
             folder_row(ui, be, "set-mount", &t("wizard.mount_folder"), &mut d.smb_mount);
             if !d.smb_server.is_empty() && !d.smb_user.is_empty() {
-                let has = be.has_smb_password(&d.smb_server, &d.smb_user);
+                let key = (d.smb_server.trim().to_string(), d.smb_user.trim().to_string());
+                if d.pw_state.as_ref().map(|s| &s.0) != Some(&key) { let h = be.has_smb_password(&key.0, &key.1); d.pw_state = Some((key, h)); }
+                let has = d.pw_state.as_ref().map_or(false, |s| s.1);
                 ui.label(theme::secondary(if has { t("settings.pw_saved") } else { t("settings.pw_none") }));
                 ui.horizontal(|ui| {
-                    if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); } Err(_) => st.banner = Some((false, Msg::Key("err.secret_store"))) } }
-                    if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { if let Err(_) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Key("err.secret_store"))); } }
+                    if fixed(ui, "set-save-pw", |ui| theme::plain(ui, &t("settings.save_pw"), !d.smb_pass.is_empty())).clicked() { match be.store_smb_password(&d.smb_server, &d.smb_user, &d.smb_pass) { Ok(()) => { st.banner = Some((true, Msg::Key("settings.pw_saved_banner"))); d.smb_pass.clear(); d.pw_state = None; } Err(_) => st.banner = Some((false, Msg::Key("err.secret_store"))) } }
+                    if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { d.pw_state = None; if let Err(_) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Key("err.secret_store"))); } }
                 });
             }
             ui.horizontal_wrapped(|ui| {
@@ -820,7 +822,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 
 /// Rebuilds everything the share fields decide (address, mount folder, where the archive folder shows up) from the draft.
 fn apply_draft(d: &mut SettingsDraft) {
-    d.cfg.idle_secs = d.idle_hours.max(1) * 3600;
+    if d.idle_hours != d.idle_hours0 { d.cfg.idle_secs = d.idle_hours.max(1) * 3600; }
     d.cfg.pins = split_list(&d.pins);
     d.cfg.scanner_images = split_list(&d.scanners);
     if d.smb_server.trim().is_empty() { d.cfg.mount = None; } else {
@@ -1193,7 +1195,7 @@ mod tests {
     fn absorb_maps_notices_to_state() {
         let be = Fake::default();
         let mut st = UiState::new();
-        st.draft = Some(SettingsDraft { cfg: dash().cfg.unwrap(), scanners: String::new(), pins: String::new(), idle_hours: 24, smb_pass: String::new(), smb_server: String::new(), smb_user: String::new(), smb_share: String::new(), smb_mount: String::new(), autostart: false });
+        st.draft = Some(SettingsDraft { cfg: dash().cfg.unwrap(), scanners: String::new(), pins: String::new(), idle_hours: 24, idle_hours0: 24, pw_state: None, smb_pass: String::new(), smb_server: String::new(), smb_user: String::new(), smb_share: String::new(), smb_mount: String::new(), autostart: false });
         absorb(&mut st, &be, Notice { label: "save".into(), ok: false, code: Some("evicted_projects_exist".into()), message: "3".into() });
         assert_eq!(st.root_switch.as_ref().map(|r| r.0), Some(3));
         absorb(&mut st, &be, Notice { label: "save_restore".into(), ok: true, code: None, message: "{\"restart_required\":true}".into() });
