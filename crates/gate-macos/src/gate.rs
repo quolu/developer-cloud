@@ -34,15 +34,13 @@ impl MacGate {
             if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 { r.rlim_cur = r.rlim_max.min(10240); libc::setrlimit(libc::RLIMIT_NOFILE, &r); }
         }
         sweep_stale_mounts(root);
-        keychain_forget_all(); // entries of dead runs
-        let secret = guard::new_secret().map_err(io)?;
+        let secret = guard::new_secret().map_err(io)?; // kept in this process only: it reaches mount_webdav over a pty, see install_stub
         let l = TcpListener::bind("127.0.0.1:0").map_err(io)?;
         let port = l.local_addr().map_err(io)?.port();
         trace(format!("http server on 127.0.0.1:{port}"));
         let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), secret });
         let s = shared.clone();
         std::thread::spawn(move || for c in l.incoming().flatten() { let s = s.clone(); std::thread::spawn(move || serve_conn(c, s)); });
-        keychain_remember(port, &shared.secret)?;
         Ok(Arc::new(Self { shared, port }))
     }
     pub fn bind(&self, f: HydrateFn) { let _ = self.shared.hydrate.set(f); }
@@ -51,36 +49,20 @@ impl MacGate {
 /// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
 fn is_under(mp: &str, root: &str) -> bool { Path::new(mp).starts_with(root) }
 
-/// The programs that look the credential up when mounting (and `security` itself, which deletes the item).
-const TRUSTED_READERS: [&str; 3] = ["/usr/bin/security", "/System/Library/Filesystems/webdav.fs/Support/webdavfs_agent", "/sbin/mount_webdav"];
-
-/// How long mount_webdav may take. It returns within a second or two when the credential is readable; a hang means a dialog or a dead server.
+/// How long mount_webdav may take in all. It returns within a second or two when the server answers; a hang means a dead server or a prompt we do not recognise.
 const MOUNT_LIMIT: Duration = Duration::from_secs(30);
 
-/// Runs `c` for at most `limit`; a command that is still running then is killed and reported as an error (its stderr so far included).
-fn run_bounded(mut c: Command, limit: Duration) -> std::io::Result<std::process::Output> {
-    let mut ch = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
-    let t = std::time::Instant::now();
-    loop {
-        if ch.try_wait()?.is_some() { return ch.wait_with_output(); }
-        if t.elapsed() >= limit { let _ = ch.kill(); let _ = ch.wait(); return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("did not finish within {} s (a Keychain dialog may be waiting)", limit.as_secs()))); }
-        std::thread::sleep(Duration::from_millis(50));
+/// Kills mount_webdav, its `script` wrapper and the webdavfs_agent it started for this mount (they live in other sessions, so a process-group kill would miss them).
+fn kill_webdav(url: &str, dir: &Path) {
+    let Ok(o) = Command::new("ps").args(["-axww", "-o", "pid=,command="]).output() else { return };
+    let d = dir.to_string_lossy();
+    for l in String::from_utf8_lossy(&o.stdout).lines() {
+        let Some((pid, cmd)) = l.trim().split_once(' ') else { continue };
+        if (cmd.contains("mount_webdav") || cmd.contains("webdavfs_agent")) && (cmd.contains(url) || cmd.contains(&*d)) {
+            if let Ok(p) = pid.parse::<i32>() { unsafe { libc::kill(p, libc::SIGKILL); } }
+        }
     }
 }
-
-/// mount_webdav (-S: no dialog) finds its credentials in the login keychain. The secret goes in over `security -i`'s stdin, never argv, the URL or the mount table.
-fn keychain_remember(port: u16, secret: &str) -> Result<()> {
-    let mut c = Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().map_err(io)?;
-    // -T: the apps that may read the item without asking the user. A bare `security -i` item trusts only /usr/bin/security, and webdavfs_agent would then block on a Keychain dialog.
-    let trusted: String = TRUSTED_READERS.iter().filter(|p| Path::new(p).exists()).map(|p| format!(" -T {p}")).collect();
-    writeln!(c.stdin.take().unwrap(), "add-internet-password -U -a {} -s 127.0.0.1 -r http -P {port}{trusted} -w {secret}", guard::USER).map_err(io)?;
-    let o = c.wait_with_output().map_err(io)?;
-    if o.status.success() { Ok(()) } else { Err(Error::State(format!("keychain: {}", String::from_utf8_lossy(&o.stderr).trim()))) }
-}
-
-fn keychain_forget_all() { while Command::new("security").args(["delete-internet-password", "-a", guard::USER, "-s", "127.0.0.1"]).output().map_or(false, |o| o.status.success()) {} }
-
-impl Drop for MacGate { fn drop(&mut self) { keychain_forget_all(); } }
 
 fn sweep_stale_mounts(root: &Path) {
     let Ok(o) = Command::new("mount").output() else { return };
@@ -100,13 +82,15 @@ impl OsTransparentGate for MacGate {
         let p = Arc::new(Project { dir: dir.to_path_buf(), phase: Mutex::new(Phase::Stub), cv: Condvar::new(), last: Mutex::new(std::time::Instant::now()) });
         self.shared.projects.lock().unwrap().insert(name.clone(), p);
         let url = format!("http://127.0.0.1:{}/{}/", self.port, pct(&name));
-        let mut c = Command::new("mount_webdav");
-        c.args(["-S", "-o", "nobrowse,rdonly", &url]).arg(dir);
-        let fail = |why: String| { self.shared.projects.lock().unwrap().remove(&name); umount(dir, true, 5); Error::State(format!("mount_webdav: {why}")) }; // a half-made mount must not stay under the project path
-        match run_bounded(c, MOUNT_LIMIT) {
-            Ok(st) if st.status.success() => Ok(()),
-            Ok(st) => Err(fail(String::from_utf8_lossy(&st.stderr).into_owned())),
-            Err(e) => Err(fail(e.to_string())),
+        // mount_webdav -i asks for the user name and password on its tty: they go in over a pty (`script`), each only at its prompt, so the secret is never in argv, the URL,
+        // the mount table or the keychain. -S keeps every dialog away. Bounded: on a failure the whole tool (mount_webdav and the webdavfs_agent it started) is killed.
+        let mut c = Command::new("script");
+        c.args(["-q", "/dev/null", "mount_webdav", "-S", "-i", "-o", "nobrowse,rdonly", &url]).arg(dir);
+        let fail = |why: String| { kill_webdav(&url, dir); umount(dir, true, 5); self.shared.projects.lock().unwrap().remove(&name); Error::State(format!("mount_webdav: {}", why.replace(&self.shared.secret, "").trim())) }; // a half-made mount must not stay under the project path
+        match devcloud_core::mount::run_with_credentials(c, guard::USER.as_bytes(), self.shared.secret.as_bytes(), Duration::from_secs(20), MOUNT_LIMIT) {
+            Ok(r) if r.ok => Ok(()),
+            Ok(r) => Err(fail(r.output)),
+            Err(e) => Err(fail(e.detail())),
         }
     }
 
