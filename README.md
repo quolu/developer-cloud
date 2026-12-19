@@ -37,7 +37,7 @@ The config lives in your per-user config folder (`~/.config/devcloud`, `~/Librar
 
 ## Languages
 
-The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language. Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS. To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
+The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language (English when your system language has no catalog). Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS. To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
 
 ## macOS permissions, honestly
 

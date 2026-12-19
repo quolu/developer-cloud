@@ -1,4 +1,4 @@
-//! UI text. 43 left-to-right catalogs are embedded; ja is the source. Lookups happen at draw time and nothing localized is cached,
+//! UI text. 43 left-to-right catalogs are embedded; ja is the source catalog for missing keys, en is the language for a system language with no catalog. Lookups happen at draw time and nothing localized is cached,
 //! so a language switch shows in every window and in the tray at once. A missing key falls back to ja, then to the key itself.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,7 +27,7 @@ pub fn locales() -> Vec<(&'static str, &'static str)> { data().locales.iter().ma
 
 fn index_of(id: &str) -> Option<usize> { data().locales.iter().position(|l| l.id == id) }
 
-/// Maps any BCP-47 / POSIX tag to a supported locale id: exact (case-insensitive), alias, Chinese script, primary subtag, else ja.
+/// Maps any BCP-47 / POSIX tag to a supported locale id: exact (case-insensitive), alias, Chinese script, primary subtag, else en (unknown language, C, POSIX, empty).
 pub fn resolve_locale(tag: &str) -> &'static str {
     let t = tag.trim().split(['.', '@']).next().unwrap_or("").replace('_', "-").to_ascii_lowercase();
     let id = |i: usize| data().locales[i].id.as_str();
@@ -40,7 +40,7 @@ pub fn resolve_locale(tag: &str) -> &'static str {
     if let Some(i) = index_of(alias) { return id(i); }
     let primary = t.split('-').next().unwrap_or("");
     if let Some(i) = data().locales.iter().position(|l| l.id.to_ascii_lowercase() == primary) { return id(i); }
-    id(SOURCE)
+    id(index_of("en").unwrap_or(SOURCE))
 }
 
 static CURRENT: AtomicUsize = AtomicUsize::new(SOURCE);
@@ -95,9 +95,9 @@ mod tests {
 
     #[test]
     fn resolve_locale_order() {
-        for (tag, want) in [("ja", "ja"), ("EN", "en"), ("pt-br", "pt-BR"), ("en-US", "en"), ("en_GB.UTF-8", "en"), ("de-AT", "de"), ("zh-CN", "zh-Hans"), ("zh-SG", "zh-Hans"), ("zh-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh-Hant-TW", "zh-Hant"), ("zh-Hans-CN", "zh-Hans"), ("zh", "zh-Hans"), ("es-MX", "es-419"), ("es-AR", "es"), ("es-419", "es-419"), ("fr-CA", "fr-CA"), ("fr-BE", "fr"), ("pt", "pt-BR"), ("pt-AO", "pt"), ("no", "nb"), ("no-NO", "nb"), ("nb-NO", "nb"), ("ar", "ja"), ("he-IL", "ja"), ("xx", "ja"), ("", "ja")] {
-            // pt-AO has primary subtag "pt" which is not an id, so it falls to ja
-            let want = if tag == "pt-AO" { "ja" } else { want };
+        for (tag, want) in [("ja", "ja"), ("EN", "en"), ("pt-br", "pt-BR"), ("en-US", "en"), ("en_GB.UTF-8", "en"), ("de-AT", "de"), ("zh-CN", "zh-Hans"), ("zh-SG", "zh-Hans"), ("zh-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh-Hant-TW", "zh-Hant"), ("zh-Hans-CN", "zh-Hans"), ("zh", "zh-Hans"), ("es-MX", "es-419"), ("es-AR", "es"), ("es-419", "es-419"), ("fr-CA", "fr-CA"), ("fr-BE", "fr"), ("pt", "pt-BR"), ("pt-AO", "pt"), ("no", "nb"), ("no-NO", "nb"), ("nb-NO", "nb"), ("ar", "en"), ("he-IL", "en"), ("xx", "en"), ("sw_KE.UTF-8", "en"), ("C", "en"), ("POSIX", "en"), ("", "en")] {
+            // pt-AO has primary subtag "pt" which is not an id, so it falls to en
+            let want = if tag == "pt-AO" { "en" } else { want };
             assert_eq!(resolve_locale(tag), want, "{tag}");
         }
     }
