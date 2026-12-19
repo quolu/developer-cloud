@@ -607,7 +607,8 @@ fn case_only_colliding_project_names_keep_separate_archives() {
     if !e.remote.join("kikoeru.meta.json").exists() { for ext in ["meta.json", "tar.zst"] { fs::copy(e.remote.join(format!("Kikoeru.{ext}")), e.remote.join(format!("kikoeru.{ext}"))).unwrap(); } }
     let (big_meta, big_tar) = (fs::read(e.remote.join("kikoeru.meta.json")).unwrap(), fs::read(e.remote.join("kikoeru.tar.zst")).unwrap());
     assert!(archive::read_meta(&e.remote, "kikoeru").unwrap().is_none(), "Kikoeru's meta is not kikoeru's");
-    let small = e.root.join("kikoeru");
+    // its own root: on a case-folding local volume e.root/kikoeru IS e.root/Kikoeru
+    let small = e.root.join("lower").join("kikoeru");
     fs::create_dir_all(&small).unwrap();
     let m = archive::write_archive(&small, &e.remote, "kikoeru", 3, &|| Ok(true)).unwrap().unwrap();
     assert_eq!(fs::read(e.remote.join("kikoeru.meta.json")).unwrap(), big_meta, "the slot of the other name is never written");
