@@ -43,6 +43,10 @@ The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, f
 
 macOS treats the local mount that stands in for an evicted folder as a *network volume*. The first time each app (Terminal, Xcode, an editor, an AI tool) opens an evicted folder, macOS asks once whether that app may access network volumes. Choose Allow; macOS remembers it per app. Developer Cloud itself keeps one stable code signature across updates (when you use a Developer ID build), so it is not asked again after an upgrade.
 
+- A background helper (a launchd job, a script run by another service) gets no prompt and is refused. Allow it under System Settings > Privacy & Security (Network Volumes, or Full Disk Access).
+- A Finder window that shows an evicted folder closes (or jumps to the parent folder) when the folder is restored, because the network volume it shows is replaced by the real folder; reopen it.
+- A file opened while the folder is still a network volume shows "Locked" in its title until you save once; macOS may also show its version-history notice. Your edits are saved.
+
 ## How it works
 
 ```
@@ -72,6 +76,8 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 
 - macOS: the real caller is hidden behind `webdavfs_agent`, so there is no per-process scanner filter there; `nobrowse` keeps Spotlight/Finder away.
 - Windows: handles opened with `FILE_SHARE_DELETE` are not seen by the in-use probe.
+- Known limitations in upstream libraries: on Linux, disabled buttons are still reported as enabled to screen readers (`accesskit_atspi_common` 0.18.1 drops the "enabled" state only for read-only text fields); on Linux text fields expose no AT-SPI EditableText, so a set-value request (voice control) works only on number fields; on macOS the tray icon has no accessible name (`tray-icon` 0.28 has no API for it; the tooltip is set).
+- After a restore, anything written while it ran is kept: in the project, or in `<state folder's staging>/recovered/` when the name was taken. A `...-evict` folder there is a project folder that changed after it was archived and was kept instead of deleted. A `...-leftover` folder there is only a cut-off restore copy (delete it when the project folder is complete); other folders hold your files.
 - Clean-room implementation under the MIT license; other projects (e.g. nextcloud/desktop cfapi) were read for behavior only.
 
 License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).

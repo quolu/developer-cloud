@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use devcloud_core::{gate::MarkerGate, safety, Config, Core, Error};
+use devcloud_core::{gate::{MarkerGate, OsTransparentGate}, safety, Config, Core, Error};
 use std::{fs, os::unix::fs::{symlink, PermissionsExt}, path::Path, sync::Arc};
 use tempfile::TempDir;
 
@@ -250,4 +250,254 @@ fn config_pins_show_as_pinned_in_the_snapshot() {
     let s = e.core.snapshot().unwrap();
     let pinned = |n: &str| s.projects.iter().find(|p| p.name == n).map(|p| p.pinned);
     assert_eq!((pinned("p1"), pinned("p2")), (Some(true), Some(false)));
+}
+
+/// Windows-like gate: the filled folder stays a placeholder until settle() (CfRevertPlaceholder), which can fail or be cut off.
+struct PlaceholderGate { placeholder: std::sync::atomic::AtomicBool, settle_fails: std::sync::atomic::AtomicBool }
+impl OsTransparentGate for PlaceholderGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s)?; self.placeholder.store(true, std::sync::atomic::Ordering::SeqCst); Ok(()) }
+    fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) || self.placeholder.load(std::sync::atomic::Ordering::SeqCst) }
+    fn settle(&self, _d: &Path) -> devcloud_core::Result<()> {
+        if self.settle_fails.load(std::sync::atomic::Ordering::SeqCst) { return Err(Error::State("revert cut off".into())); }
+        self.placeholder.store(false, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+/// RC4 W1: a restore cut off while turning the filled placeholder into plain NTFS keeps its data: the row is LOCAL, never EVICTED.
+#[test]
+fn restore_cut_off_in_settle_keeps_data_and_recover_finishes_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let g = Arc::new(PlaceholderGate { placeholder: AtomicBool::new(false), settle_fails: AtomicBool::new(true) });
+    let c = Core::new(e.core.cfg.clone(), g.clone()).unwrap();
+    assert!(c.hydrate("p1").is_err());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+    g.settle_fails.store(false, Ordering::SeqCst);
+    let c2 = Core::new(e.core.cfg.clone(), g.clone()).unwrap(); // relaunch
+    assert_eq!(format!("{:?}", c2.status().unwrap()[0].state), "Local");
+    assert!(!g.is_stub(&e.root.join("p1")) && e.root.join("p1/src/a.txt").exists());
+    assert!(!c2.hydrate("p1").unwrap(), "nothing left to restore");
+}
+
+/// RC4 N8: a renamed or deleted folder does not stay listed as LOCAL; an evicted project (archive = only copy) stays.
+#[test]
+fn renamed_or_deleted_folders_leave_the_list() {
+    let e = env(&[]);
+    make_project(&e.root, "gone");
+    make_project(&e.root, "kept");
+    make_project(&e.root, "old");
+    assert!(e.core.evict_at("old", u64::MAX / 2).unwrap());
+    assert_eq!(e.core.status().unwrap().len(), 3);
+    fs::rename(e.root.join("gone"), e.root.join("renamed")).unwrap();
+    let names: Vec<String> = e.core.status().unwrap().into_iter().map(|r| r.name).collect();
+    assert_eq!(names, vec!["kept", "old", "renamed"], "the old name is gone, the new one is listed");
+    fs::remove_dir_all(e.root.join("old")).unwrap(); // a deleted stub: its archive is still the only copy
+    assert!(e.core.status().unwrap().iter().any(|r| r.name == "old"));
+}
+
+/// Swap like macOS/Linux: after the unmount something wrote into the plain dir (Finder .DS_Store); the old stub dir ends up at `staged`.
+struct SwapGate { write: &'static [&'static str] }
+impl OsTransparentGate for SwapGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+        fs::remove_file(d.join(".devcloud-stub"))?; // unmounted: a plain dir
+        for n in self.write { fs::write(d.join(n), "user").unwrap(); }
+        let tmp = d.with_extension("swap");
+        fs::rename(d, &tmp)?; fs::rename(s, d)?; fs::rename(&tmp, s)?; // exchange
+        Ok(())
+    }
+    fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+}
+
+/// RC7 R7-1: a write between unmount and swap must survive, and the row ends LOCAL (the swap is the commit point).
+#[test]
+fn write_between_unmount_and_swap_is_kept_and_row_ends_local() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::new(e.core.cfg.clone(), Arc::new(SwapGate { write: &[".DS_Store", "run.sh"] })).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/.DS_Store")).unwrap(), "user", "a new name is moved into the project");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello", "restored data intact");
+    assert_eq!(fs::read_to_string(e.root.join("p1/run.sh")).unwrap(), "#!/bin/sh\n", "the restored file is not overwritten");
+    let rec: Vec<_> = fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().collect();
+    assert_eq!(rec.len(), 1, "the colliding write is kept in a recovery folder, not deleted");
+    assert!(!e.core.cfg.staging_dir().join("p1.tmp").exists());
+}
+
+/// RC12 O1: a write that lands in the gap of a restore is salvaged into the project; the mirror record must not claim it is archived, so the next mirror rewrites the archive and an evict + restore keeps the file.
+#[test]
+fn salvaged_gap_write_is_archived_before_the_next_evict_deletes_the_body() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::new(e.core.cfg.clone(), Arc::new(SwapGate { write: &["gap.txt"] })).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/gap.txt")).unwrap(), "user");
+    assert!(c.mirror_if_dirty("p1").unwrap(), "the folder has a file the archive lacks: the archive must be rewritten");
+    assert!(c.evict_at("p1", u64::MAX / 2).unwrap());
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/gap.txt")).unwrap(), "user", "the gap write survived evict + restore");
+}
+
+/// RC12 O1: even with a stale record, evict never deletes a body that differs from what the archive was written from.
+#[test]
+fn evict_keeps_a_body_that_changed_after_the_mirror() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.mirror_if_dirty("p1").unwrap());
+    fs::write(e.root.join("p1/late.txt"), "late").unwrap();
+    // a mirror that was current before the write, then an evict of the changed folder: it re-mirrors, so the file is in the archive
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    assert!(e.core.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/late.txt")).unwrap(), "late");
+}
+
+/// RC13 R1: only a proven cut-off extract (marker present) is reported as deletable; any other leftover is reported as kept user writes.
+#[test]
+fn leftover_wording_is_deletable_only_for_a_proven_cut_off_extract() {
+    let codes = |marker: bool| {
+        let e = env(&[]);
+        make_project(&e.root, "p1");
+        assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+        let rx = e.core.events.subscribe();
+        let left = e.core.cfg.staging_dir().join("p1.tmp");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("x.txt"), "x").unwrap();
+        if marker { fs::write(e.core.cfg.staging_dir().join("p1.extracting"), "").unwrap(); }
+        assert!(e.core.hydrate("p1").unwrap());
+        let mut v = vec![];
+        while let Ok(ev) = rx.try_recv() { if let devcloud_core::events::Event::Error { code, .. } = ev { v.push(code); } }
+        v
+    };
+    assert!(codes(false).contains(&"recovered".to_string()) && !codes(false).contains(&"recovered_partial".to_string()), "unknown leftover = user writes");
+    assert!(codes(true).contains(&"recovered_partial".to_string()), "marked leftover = cut-off extract");
+}
+
+/// RC13 R2: a body that changed after it was archived is kept with its own sentence, not the "written during the restore" one.
+#[test]
+fn evict_safety_net_reports_its_own_code() {
+    struct Late;
+    impl OsTransparentGate for Late {
+        fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> {
+            let aside = d.parent().unwrap().join(".devcloud-staging/p1.evict.tmp");
+            fs::write(aside.join("late.txt"), "late").unwrap(); // written after the archive was taken
+            MarkerGate.install_stub(d)
+        }
+        fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+        fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+    }
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    let c = Core::new(e.core.cfg.clone(), Arc::new(Late)).unwrap();
+    let rx = c.events.subscribe();
+    assert!(c.evict_at("p1", u64::MAX / 2).unwrap());
+    let mut codes = vec![];
+    while let Ok(ev) = rx.try_recv() { if let devcloud_core::events::Event::Error { code, .. } = ev { codes.push(code); } }
+    assert!(codes.contains(&"recovered_changed".to_string()), "{codes:?}");
+    assert!(fs::read_dir(c.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| d.path().join("late.txt").exists()), "the file was kept");
+}
+
+/// RC11 N1: a writer that still holds the old stub dir keeps creating files after the swap; none that succeeded may be lost.
+#[test]
+fn writes_into_the_old_stub_dir_after_the_swap_are_all_kept() {
+    for round in 0..15 {
+        let e = env(&[]);
+        make_project(&e.root, "p1");
+        assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+        struct Late { done: Arc<std::sync::Mutex<Vec<String>>>, h: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> }
+        impl OsTransparentGate for Late {
+            fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+            fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+                fs::remove_file(d.join(".devcloud-stub"))?;
+                let tmp = d.with_extension("swap");
+                fs::rename(d, &tmp)?; fs::rename(s, d)?; fs::rename(&tmp, s)?;
+                let (s, done) = (s.to_path_buf(), self.done.clone());
+                *self.h.lock().unwrap() = Some(std::thread::spawn(move || for i in 0..3000 { let n = format!("late{i}.txt"); if fs::write(s.join(&n), "w").is_ok() { done.lock().unwrap().push(n); } }));
+                Ok(())
+            }
+            fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+        }
+        let done = Arc::new(std::sync::Mutex::new(vec![]));
+        let g = Arc::new(Late { done: done.clone(), h: Default::default() });
+        let c = Core::new(e.core.cfg.clone(), g.clone()).unwrap();
+        assert!(c.hydrate("p1").unwrap());
+        if let Some(h) = g.h.lock().unwrap().take() { h.join().unwrap(); }
+        // the writer may have created files after the last pass: the next restore or recovery must keep them too
+        c.recover().unwrap();
+        let rec = e.core.cfg.staging_dir().join("recovered");
+        let kept = |n: &str| e.root.join("p1").join(n).exists() || fs::read_dir(&rec).into_iter().flatten().flatten().any(|d| d.path().join(n).exists() || d.path().is_dir() && fs::read_dir(d.path()).unwrap().flatten().any(|x| x.path().join(n).exists()));
+        for n in done.lock().unwrap().iter() { assert!(kept(n), "round {round}: {n} was written successfully and then lost"); }
+    }
+}
+
+/// RC11 N1: a leftover <project>.tmp (old stub dir that could not be emptied) is kept in recovered/ by the next restore, never deleted.
+#[test]
+fn leftover_staging_dir_is_kept_not_deleted_by_the_next_restore() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let left = e.core.cfg.staging_dir().join("p1.tmp");
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("mine.txt"), "precious").unwrap();
+    assert!(e.core.hydrate("p1").unwrap());
+    let found = fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| fs::read_to_string(d.path().join("mine.txt")).ok().as_deref() == Some("precious"));
+    assert!(found, "the leftover file survived in recovered/");
+    // and crash recovery keeps it too
+    fs::create_dir_all(&left).unwrap();
+    fs::write(left.join("again.txt"), "precious2").unwrap();
+    e.core.recover().unwrap();
+    assert!(fs::read_dir(e.core.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| d.path().join("again.txt").exists()));
+}
+
+/// RC7 R7-1: an EVICTED row over a native folder that holds files only corrects the row; nothing is swapped out or deleted.
+#[test]
+fn evicted_row_over_native_folder_is_corrected_not_swapped() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    fs::remove_file(e.root.join("p1/.devcloud-stub")).unwrap();
+    fs::write(e.root.join("p1/mine.txt"), "edited").unwrap();
+    assert!(!e.core.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", e.core.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/mine.txt")).unwrap(), "edited");
+}
+
+/// RC8 D-RC8-2: at startup an EVICTED row over a real non-empty folder becomes LOCAL and gets no stub (the files stay visible and are the live copy).
+#[test]
+fn startup_evicted_row_over_native_folder_becomes_local_without_stub() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    fs::remove_file(e.root.join("p1/.devcloud-stub")).unwrap(); // stub gone (reboot / failed mount) ...
+    fs::write(e.root.join("p1/mine.txt"), "newer").unwrap(); // ... and the folder holds real files
+    e.core.restore_stubs().unwrap();
+    assert_eq!(format!("{:?}", e.core.status().unwrap()[0].state), "Local");
+    assert!(!e.root.join("p1/.devcloud-stub").exists(), "no stub over real files");
+    assert_eq!(fs::read_to_string(e.root.join("p1/mine.txt")).unwrap(), "newer");
+}
+
+/// RC8 D-RC8-1: while the gate holds the mount, hydrate() must not stat the project path (it may be inside that mount's callback).
+struct AttachedGate;
+impl OsTransparentGate for AttachedGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+    fn is_stub(&self, _d: &Path) -> bool { panic!("hydrate probed the project path while the gate holds the mount") }
+    fn is_attached(&self, _d: &Path) -> Option<bool> { Some(true) }
+}
+
+#[test]
+fn hydrate_never_probes_the_path_of_a_mount_the_gate_holds() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::offline(e.core.cfg.clone(), Arc::new(AttachedGate)).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
 }

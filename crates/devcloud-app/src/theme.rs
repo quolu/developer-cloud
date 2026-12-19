@@ -46,6 +46,8 @@ pub fn apply(ctx: &egui::Context) {
         s.bg_fill = fill; s.weak_bg_fill = fill; s.bg_stroke = Stroke::new(1.0_f32, stroke); s.fg_stroke = Stroke::new(1.5_f32, TEXT); s.corner_radius = r;
     }
     w.noninteractive.corner_radius = r;
+    // egui draws keyboard focus (radio circles, checkboxes, links, buttons) with the active style: a 2 px light ring is visible on cards
+    w.active.bg_stroke = Stroke::new(2.0_f32, SKY);
     ctx.set_visuals(v);
     ctx.global_style_mut(|st| {
         use egui::{FontFamily::Proportional as P, FontFamily::Monospace as M, FontId, TextStyle::*};
@@ -54,6 +56,7 @@ pub fn apply(ctx: &egui::Context) {
         st.spacing.button_padding = Vec2::new(14.0, 7.0);
         st.spacing.interact_size.y = 32.0;
         st.spacing.text_edit_width = 220.0;
+        st.scroll_animation = egui::style::ScrollAnimation::none(); // focus scrolls land in one frame (RC13 F2)
     });
 }
 
@@ -74,11 +77,18 @@ pub fn primary(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui:
     ui.add_enabled_ui(enabled, |ui| {
         let w = &mut ui.visuals_mut().widgets;
         for (s, c) in [(&mut w.inactive, BLUE), (&mut w.hovered, BLUE_HOVER), (&mut w.active, BLUE_ACTIVE)] { s.weak_bg_fill = c; s.bg_fill = c; s.bg_stroke = Stroke::new(1.0_f32, c); s.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE); }
+        // egui draws the keyboard-focus ring with the active style's stroke: on blue it must be a visible ring, not the fill colour
+        w.active.bg_stroke = Stroke::new(2.0_f32, Color32::WHITE);
         ui.add(egui::Button::new(RichText::new(text).color(Color32::WHITE).strong()).min_size(min))
     }).inner
 }
 
-pub fn button(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui::Response { ui.add_enabled(enabled, egui::Button::new(text).min_size(min)) }
+/// Always inside the same enabled-scope as `primary`: egui adds the widget directly when `add_enabled(true)`, so a button that toggles enabled/disabled or
+/// switches between this and `primary` (the selected tab) would change its widget id, and Orca drops the replaced node (RC7 R7-2).
+pub fn button(ui: &mut egui::Ui, text: &str, min: Vec2, enabled: bool) -> egui::Response { ui.add_enabled_ui(enabled, |ui| ui.add(egui::Button::new(text).min_size(min))).inner }
+
+/// A plain button with the same stable-id scope (see `button`).
+pub fn plain(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response { ui.add_enabled_ui(enabled, |ui| ui.add(egui::Button::new(text))).inner }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 { let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8; Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b())) }
 

@@ -1,6 +1,7 @@
 //! Port P6 OsDesktopIntegration + P4 HostCredentialStore: folder picker, file manager, autostart, secret store. One small function each; per-OS code is cfg-gated.
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use crate::i18n::t;
 
 pub fn pick_folder(initial: Option<&Path>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new();
@@ -12,7 +13,8 @@ pub fn open_in_file_manager(p: &Path) {
     #[cfg(target_os = "macos")] let mut c = Command::new("open");
     #[cfg(windows)] let mut c = Command::new("explorer");
     #[cfg(not(any(target_os = "macos", windows)))] let mut c = Command::new("xdg-open");
-    let _ = c.arg(p).spawn();
+    // reap the child so it does not stay a zombie (RC9 K14)
+    if let Ok(mut ch) = c.arg(p).spawn() { std::thread::spawn(move || { let _ = ch.wait(); }); }
 }
 
 fn exe() -> Result<PathBuf, String> { std::env::current_exe().map_err(|e| e.to_string()) }
@@ -69,7 +71,7 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
 fn service(server: &str) -> String { format!("devcloud-smb:{server}") }
 
 pub fn store_smb_password(server: &str, user: &str, pw: &str) -> Result<(), String> {
-    keyring::Entry::new(&service(server), user).and_then(|e| e.set_password(pw)).map_err(|e| format!("secure storage: {e}"))?;
+    keyring::Entry::new(&service(server), user).and_then(|e| e.set_password(pw)).map_err(|e| { eprintln!("secret store: {e}"); t("err.secret_store") })?;
     #[cfg(windows)] win_cred::write(server, user, pw)?;
     Ok(())
 }
@@ -80,7 +82,7 @@ pub fn get_smb_password(server: &str, user: &str) -> Option<String> { keyring::E
 
 pub fn delete_smb_password(server: &str, user: &str) -> Result<(), String> {
     #[cfg(windows)] win_cred::delete(server)?;
-    match keyring::Entry::new(&service(server), user).and_then(|e| e.delete_credential()) { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(e) => Err(format!("secure storage: {e}")) }
+    match keyring::Entry::new(&service(server), user).and_then(|e| e.delete_credential()) { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(e) => { eprintln!("secret store: {e}"); Err(t("err.secret_store")) } }
 }
 
 /// Windows reaches \\server\share with the account's Credential Manager entry of type domain password (target = server), so the same secret is written there too.
@@ -96,12 +98,12 @@ mod win_cred {
         c.CredentialBlobSize = blob.len() as u32; c.CredentialBlob = blob.as_mut_ptr(); c.Persist = CRED_PERSIST_LOCAL_MACHINE;
         let ok = unsafe { CredWriteW(&c, 0) } != 0;
         blob.iter_mut().for_each(|b| *b = 0);
-        if ok { Ok(()) } else { Err(format!("Credential Manager: {}", std::io::Error::last_os_error())) }
+        if ok { Ok(()) } else { eprintln!("Credential Manager: {}", std::io::Error::last_os_error()); Err(crate::i18n::t("err.secret_store")) }
     }
     pub fn delete(server: &str) -> Result<(), String> {
         let t = wide(server);
         if unsafe { CredDeleteW(t.as_ptr(), CRED_TYPE_DOMAIN_PASSWORD, 0) } != 0 { return Ok(()); }
         let e = std::io::Error::last_os_error();
-        if e.raw_os_error() == Some(1168) { Ok(()) } else { Err(format!("Credential Manager: {e}")) } // ERROR_NOT_FOUND
+        if e.raw_os_error() == Some(1168) { Ok(()) } else { eprintln!("Credential Manager: {e}"); Err(crate::i18n::t("err.secret_store")) } // ERROR_NOT_FOUND
     }
 }

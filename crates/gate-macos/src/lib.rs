@@ -48,13 +48,16 @@ impl MacGate {
     pub fn bind(&self, f: HydrateFn) { let _ = self.shared.hydrate.set(f); }
 }
 
+/// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
+fn is_under(mp: &str, root: &str) -> bool { Path::new(mp).starts_with(root) }
+
 fn sweep_stale_mounts(root: &Path) {
     let Ok(o) = Command::new("mount").output() else { return };
     let root = root.to_string_lossy().into_owned();
     for l in String::from_utf8_lossy(&o.stdout).lines() {
         if !l.contains("(webdav") { continue; }
         if let Some(mp) = l.split(" on ").nth(1).and_then(|r| r.split(" (").next()) {
-            if mp.starts_with(&root) { trace(format!("stale stub mount {mp}: {:?}", Command::new("umount").arg("-f").arg(mp).status())); }
+            if is_under(mp, &root) { trace(format!("stale stub mount {mp}: {:?}", Command::new("umount").arg("-f").arg(mp).status())); }
         }
     }
 }
@@ -91,11 +94,17 @@ impl OsTransparentGate for MacGate {
             self.shared.projects.lock().unwrap().remove(&name);
             if !done && !umount(dir, true, 10) { return Err(Error::State("umount of stub failed".into())); }
         }
-        // Atomic exchange: the project path is never missing. rmdir then drops the (now empty) old stub dir.
+        // Atomic exchange: the project path is never missing.
         let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
         trace("swap".into());
         if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 { return Err(io(std::io::Error::last_os_error())); }
-        std::fs::remove_dir(staged).map_err(io)
+        // Committed. `staged` is now the old stub dir; Core::hydrate keeps whatever was written into it (a failed rmdir here must not undo the restore).
+        Ok(())
+    }
+
+    fn is_attached(&self, dir: &Path) -> Option<bool> {
+        let name = dir.file_name()?.to_string_lossy().into_owned();
+        self.shared.projects.lock().unwrap().contains_key(&name).then_some(true)
     }
 
     fn is_stub(&self, dir: &Path) -> bool {
@@ -250,4 +259,14 @@ fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Met
     }
     o += "</D:multistatus>";
     send(w, 207, "Multi-Status", "text/xml; charset=utf-8", &close_hdr(close), o.as_bytes(), false)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stale_sweep_compares_path_components() {
+        assert!(super::is_under("/Users/x/Dev/app", "/Users/x/Dev"));
+        assert!(super::is_under("/Users/x/Dev", "/Users/x/Dev"));
+        assert!(!super::is_under("/Users/x/Developer/app", "/Users/x/Dev"));
+    }
 }

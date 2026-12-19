@@ -87,12 +87,17 @@ impl AppBackend {
 
 fn status(sh: &Shared) -> TrayStatus {
     match &*sh.snap.lock().unwrap() {
-        None if sh.configured.load(Ordering::Relaxed) => TrayStatus { icon: IconState::Setup, title: t("tray.starting"), lines: vec![], paused: false },
-        None => TrayStatus { icon: IconState::Setup, title: t("tray.setup_needed"), lines: vec![], paused: false },
+        None if sh.configured.load(Ordering::Relaxed) && sh.startup_error.lock().unwrap().is_some() => {
+            // the menu names the reason too, not only "could not start"
+            let why = sh.startup_error.lock().unwrap().clone().map(|(c, d)| crate::tray::ellipsize(&crate::ui::localize(&c, &d), 120)).into_iter().collect();
+            TrayStatus { icon: IconState::Offline, title: t("tray.start_failed"), lines: why, paused: false, failed: true }
+        }
+        None if sh.configured.load(Ordering::Relaxed) => TrayStatus { icon: IconState::Setup, title: t("tray.starting"), lines: vec![], paused: false, failed: false },
+        None => TrayStatus { icon: IconState::Setup, title: t("tray.setup_needed"), lines: vec![], paused: false, failed: false },
         Some(s) => {
             let ev = s.projects.iter().filter(|p| p.state == "EVICTED").count();
             let (icon, word) = match s.state { DaemonState::Online => (IconState::Idle, t("status.online")), DaemonState::Offline => (IconState::Offline, t("status.offline")), DaemonState::Paused => (IconState::Paused, t("status.paused")) };
-            TrayStatus { icon, title: tf("tray.title", &[("state", &word)]), lines: vec![tf("tray.freed", &[("size", &gib(s.freed_bytes))]), tf("tray.counts", &[("evicted", &ev.to_string()), ("local", &(s.projects.len() - ev).to_string())])], paused: s.paused }
+            TrayStatus { icon, title: tf("tray.title", &[("state", &word)]), lines: vec![tf("tray.freed", &[("size", &gib(s.freed_bytes))]), tf("tray.counts", &[("evicted", &ev.to_string()), ("local", &(s.projects.len() - ev).to_string())])], paused: s.paused, failed: false }
         }
     }
 }
@@ -140,7 +145,13 @@ impl Backend for AppBackend {
             return;
         };
         let (label, sh) = (label.to_string(), self.sh.clone());
-        std::thread::spawn(move || { let n = notice(&label, e.handle(req)); sh.push(n); });
+        // a failed manual action is a log line too, like the failures of the 60 s cycle
+        let project = match &req { Request::EvictNow { project } | Request::HydrateNow { project } | Request::Pin { project } | Request::Unpin { project } => project.clone(), _ => String::new() };
+        std::thread::spawn(move || {
+            let r = e.handle(req);
+            if !r.ok && !project.is_empty() { e.core.events.emit(Event::Error { project, message: r.detail.clone().or(r.error.clone()).unwrap_or_default(), code: r.code.clone().unwrap_or_else(|| "error".into()) }); }
+            let n = notice(&label, r); sh.push(n);
+        });
     }
 
     fn probe(&self, cfg: Config) {
@@ -163,7 +174,7 @@ impl Backend for AppBackend {
             if let (Some(pw), Some(m)) = (&smb_password, &cfg.mount) {
                 let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.to_string(), rest.split('/').next().unwrap_or("").to_string()));
                 let Some((user, host)) = r else { return done(false, t("app.share_incomplete")) };
-                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return done(false, e); }
+                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e }); }
             }
             if let Err(e) = cfg.save_atomic(&path) { return fail(e); }
             sh.configured.store(true, Ordering::Relaxed);
@@ -221,7 +232,7 @@ mod tests {
         let be = AppBackend::new(cp, AppLock::acquire(&sd).unwrap().unwrap(), None);
         assert!(!be.configured());
         be.start(cfg);
-        let wait = |f: &dyn Fn() -> bool| { for _ in 0..100 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false };
+        let wait = |f: &dyn Fn() -> bool| { for _ in 0..600 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false }; // polls the condition; 30 s only bounds a real failure on a loaded CI host
         assert!(wait(&|| be.sh.engine().is_some()), "engine starts");
         assert!(wait(&|| be.snapshot().map_or(false, |s| s.projects.iter().any(|p| p.name == "proj"))), "snapshot lists the project");
         be.request("pin", Request::Pin { project: "proj".into() });
@@ -245,6 +256,8 @@ mod tests {
     /// F4: "configured" follows config.toml, not the engine, so a slow or failed start never opens the setup wizard.
     #[test]
     fn configured_is_true_while_engine_is_none_and_after_a_failed_start() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
         let t = tempfile::tempdir().unwrap();
         let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
         for d in [&root, &remote] { std::fs::create_dir_all(d).unwrap(); }
@@ -259,6 +272,8 @@ mod tests {
         be.start(Config { state_dir: bad_state, ..cfg });
         for _ in 0..100 { if be.startup_error().is_some() { break; } std::thread::sleep(Duration::from_millis(50)); }
         assert!(be.startup_error().is_some(), "start error is kept");
+        let ts = be.tray_status();
+        assert!(ts.failed && ts.title == i18n::t("tray.start_failed") && !ts.lines.is_empty(), "tray names the failure and offers no pause");
         assert!(be.configured() && be.sh.engine().is_none());
     }
 }

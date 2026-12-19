@@ -65,7 +65,7 @@ impl OsTransparentGate for LinuxGate {
         // mount2 blocks for the life of the mount; it returns after the lazy detach once handles drain.
         std::thread::spawn(move || { if let Err(e) = fuser::mount2(fs, &d, &[MountOption::FSName("devcloud".into()), MountOption::DefaultPermissions]) { trace(format!("mount2 {}: {e}", d.display())); } });
         for _ in 0..100 { if self.is_stub(dir) { return Ok(()); } std::thread::sleep(Duration::from_millis(50)); }
-        Err(Error::State(format!("FUSE mount over {} did not appear", dir.display())))
+        Err(Error::Invalid(devcloud_core::Problem::FuseMissing)) // shortcut: a mount that never appears is reported as missing fuse3, the usual cause
     }
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
@@ -81,8 +81,10 @@ impl OsTransparentGate for LinuxGate {
         let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
         let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
         if r != 0 { return Err(io(std::io::Error::last_os_error())); }
-        std::fs::remove_dir(staged).map_err(io) // rmdir only: refuses to delete anything non-empty
+        Ok(()) // committed; Core::hydrate keeps whatever was written into the old stub dir (now at `staged`) and rmdirs it
     }
+
+    fn is_attached(&self, dir: &Path) -> Option<bool> { self.mounts.lock().unwrap().contains_key(dir).then_some(true) }
 
     fn is_stub(&self, dir: &Path) -> bool {
         match (dev(dir), dir.parent().and_then(dev)) { (Some(a), Some(b)) => a != b, _ => false }

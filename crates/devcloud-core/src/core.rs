@@ -15,6 +15,29 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// An empty folder is never a whole project: after a crash it is an unmounted stub whose archive is the only copy.
 fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|mut r| r.next().is_none()).unwrap_or(false) }
 
+/// Moves `from` to `to` without ever replacing something that is already there (AlreadyExists instead). Files go through a hard link (atomic, fails if `to` exists), folders through create_dir + rename.
+pub(crate) fn move_noreplace(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(from)?.is_dir() {
+        #[cfg(unix)]
+        { fs::create_dir(to)?; if let Err(e) = fs::rename(from, to) { let _ = fs::remove_dir(to); return Err(e); } return Ok(()); }
+        #[cfg(not(unix))]
+        { if to.symlink_metadata().is_ok() { return Err(std::io::ErrorKind::AlreadyExists.into()); } return fs::rename(from, to); }
+    }
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
+/// `dir/name`, or `dir/name (2)`, `(3)`... when that name is taken, so a second file of the same name never replaces the first.
+fn place_unique(from: &std::path::Path, dir: &std::path::Path, name: &std::ffi::OsStr) -> std::io::Result<()> {
+    let p = std::path::Path::new(name);
+    let (stem, ext) = (p.file_stem().unwrap_or(name).to_string_lossy().into_owned(), p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    for n in 1u32.. {
+        let to = if n == 1 { dir.join(name) } else { dir.join(format!("{stem} ({n}){ext}")) };
+        match move_noreplace(from, &to) { Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue, r => return r }
+    }
+    unreachable!()
+}
+
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
 
 /// Settings that change while the daemon runs (Settings > Save). Everything else in `cfg` needs a restart (see control::Engine::save_config).
@@ -124,8 +147,8 @@ impl Core {
         let probe = remote_root.join(format!(".devcloud-probe-{nonce}"));
         let body = format!("devcloud probe {nonce}").into_bytes();
         let res = (|| -> Result<()> {
-            fs::write(&probe, &body).map_err(|e| Error::RemoteUnreachable(format!("cannot write to the archive folder: {e}")))?;
-            let back = fs::read(&probe).map_err(|e| Error::RemoteUnreachable(format!("cannot read back from the archive folder: {e}")))?;
+            fs::write(&probe, &body).map_err(|e| Error::RemoteUnreachable(e.to_string()))?;
+            let back = fs::read(&probe).map_err(|e| Error::RemoteUnreachable(e.to_string()))?;
             if Sha256::digest(&back) != Sha256::digest(&body) { return Err(Error::Checksum("probe read-back".into())); }
             Ok(())
         })();
@@ -154,6 +177,8 @@ impl Core {
                 self.set_state(&r.name, State::Local)?;
             }
         }
+        // an old stub dir left by a restore may hold a user write: keep it before the blanket sweep deletes every *.tmp
+        for r in self.db().list()? { self.keep_leftover(&r.name, &crate::gate::staged_path(&self.cfg.staging_dir(), &r.name))?; }
         archive::sweep_tmp(&self.cfg.staging_dir())?;
         if self.remote_up().is_ok() { archive::sweep_tmp(&self.hot().remote_root)?; }
         let rows = self.db().list()?;
@@ -166,6 +191,8 @@ impl Core {
                     if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
                     else { self.set_state(&r.name, State::Local)?; }
                 }
+                // a LOCAL row whose folder is still a stub holds the data of a restore cut off before settle(): finish it
+                State::Local if self.gate.is_stub(&dir) => { let _ = self.gate.settle(&dir); } // retried by the next hydrate() if it fails
                 _ => {}
             }
         }
@@ -174,9 +201,15 @@ impl Core {
 
     /// After a reboot the FUSE/placeholder stubs are gone: re-install them for every evicted project. Call once the gate is bound.
     pub fn restore_stubs(&self) -> Result<()> {
-        for r in self.db().list()? {
+        let rows = self.db().list()?; // released before set_state: the DB mutex is not re-entrant
+        for r in rows {
             let dir = self.cfg.project_dir(&r.name);
-            if r.state == State::Evicted && !self.gate.is_stub(&dir) { self.gate.install_stub(&dir)?; }
+            if r.state == State::Evicted && !self.gate.is_stub(&dir) {
+                // A real folder with files (the stub never mounted, or the user restored by hand): it holds the data. A stub over it would hide
+                // the files, and the next Restore would make the archive the live copy (RC8 D-RC8-2).
+                if dir.is_dir() && !dir_is_empty(&dir) { self.set_state(&r.name, State::Local)?; continue; }
+                self.gate.install_stub(&dir)?;
+            }
         }
         Ok(())
     }
@@ -197,14 +230,22 @@ impl Core {
     /// Sync the DB with top-level directories (ignores files and dot-dirs).
     pub fn scan(&self) -> Result<Vec<Row>> {
         let t = now();
+        let mut seen = std::collections::HashSet::new();
         for e in fs::read_dir(&self.cfg.developer_root)?.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             if n.starts_with('.') || !e.file_type()?.is_dir() { continue; }
+            seen.insert(n.clone());
             // Only a first sighting walks the tree (steady-state cycles stay I/O-free): seed from real activity so stale projects evict at once.
             if self.db().get(&n)?.is_none() {
                 let m = archive::max_mtime(&e.path()).unwrap_or(0);
                 self.db().ensure(&n, if m == 0 { t } else { m })?;
             }
+        }
+        // A LOCAL row whose folder is gone (renamed / deleted) is a ghost: nothing local to protect, and no archive is needed for it.
+        // Other states keep their row: a transition may be mid-flight, and an EVICTED project's archive is its only copy.
+        let rows = self.db().list()?; // released before forget(): the DB mutex is not re-entrant
+        for r in rows {
+            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() { self.db().forget(&r.name)?; }
         }
         self.db().list()
     }
@@ -223,7 +264,7 @@ impl Core {
 
     fn mirror_locked(&self, project: &str) -> Result<(Meta, bool)> {
         let row = self.row(project)?;
-        if row.state != State::Local { return Err(Error::State(format!("{project} is {:?}, not local", row.state))); }
+        if row.state != State::Local { return Err(Error::Invalid(crate::Problem::NotLocal)); }
         self.remote_up()?;
         let dir = self.cfg.project_dir(project);
         let (fp, _, _) = archive::fingerprint(&dir)?;
@@ -234,7 +275,7 @@ impl Core {
         self.set_state(project, State::Mirroring)?;
         let res = archive::write_archive(&dir, &self.hot().remote_root, project, self.hot().zstd_level, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
         self.set_state(project, State::Local)?;
-        let m = res?.ok_or_else(|| Error::State(format!("{project} changed during mirror; retry next cycle")))?;
+        let m = res?.ok_or_else(|| Error::Invalid(crate::Problem::Changed))?;
         self.db().set_mirror(project, &fp, &m.sha256)?;
         Ok((m, true))
     }
@@ -256,7 +297,7 @@ impl Core {
         self.mirror_locked(project)?;
         // Re-check after the (possibly long) mirror: handles and content must be unchanged.
         self.guard.read().unwrap().check(project, &dir).map_err(unsafe_)?;
-        if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::State(format!("{project} changed after mirror"))); }
+        if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::Invalid(crate::Problem::Changed)); }
         self.set_state(project, State::Evicting)?;
         // Move the body aside (one rename event at the project path), mount the stub, only then delete: deleting in place makes
         // file watchers stat the vanished children of the fresh stub, which would restore it at once (seen on macOS).
@@ -271,6 +312,15 @@ impl Core {
             return Err(e);
         }
         self.set_state(project, State::Evicted)?;
+        // Last check before anything is deleted: the body must still be exactly what the archive was written from; otherwise keep it (RC12 O1).
+        if archive::fingerprint(&aside).map(|f| f.0).ok().as_deref() != Some(self.row(project)?.fingerprint.as_str()) {
+            let rec = self.cfg.staging_dir().join("recovered");
+            fs::create_dir_all(&rec)?;
+            let to = rec.join(format!("{project}-{}-evict", now()));
+            move_noreplace(&aside, &to)?;
+            self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered_changed".into() }); // not "written during the restore" (RC13 R2)
+            return Ok(true);
+        }
         fs::remove_dir_all(&aside)?;
         Ok(true)
     }
@@ -280,28 +330,95 @@ impl Core {
         let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
         let dir = self.cfg.project_dir(project);
         let row = self.row(project)?;
+        if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
+        // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
+        // Never stat the project path when the gate holds the mount: this may be running inside that mount's own callback (D-RC8-1).
+        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) {
+            self.set_state(project, State::Local)?;
+            self.db().touch(project, now())?;
+            return Ok(false);
+        }
         self.remote_up()?;
         self.set_state(project, State::Hydrating)?;
         let staged = staged_path(&self.cfg.staging_dir(), project);
-        let res = (|| -> Result<Meta> {
+        let res = (|| -> Result<(Meta, String)> {
             fs::create_dir_all(self.cfg.staging_dir())?;
-            let _ = fs::remove_dir_all(&staged);
+            self.keep_leftover(project, &staged)?; // never remove_dir_all here: a leftover old stub dir may hold a write made during an earlier restore (RC11 N1)
+            // a marker proves a later leftover is only a cut-off extract (no user writes in it); the old stub dir never has one (RC13 R1)
+            let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
+            fs::write(&marker, b"")?;
             let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
+            let _ = fs::remove_file(&marker);
+            // The mirror record must describe the ARCHIVE: fingerprint the extracted tree before the swap, never the live folder afterwards (RC12 O1)
+            let fp = archive::fingerprint(&staged)?.0;
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
-            Ok(m)
+            Ok((m, fp))
         })();
-        match res {
-            Ok(m) => {
-                let fp = archive::fingerprint(&dir)?.0;
-                let d = self.db();
-                d.set_mirror(project, &fp, &m.sha256)?;
-                d.set_state(project, State::Local)?;
-                d.touch(project, now())?;
-                Ok(true)
+        // The swap is the commit point: once it happened the folder holds the data, whatever is left at `staged` is the old stub dir.
+        if res.is_ok() { self.salvage_old_stub(project, &dir, &staged); }
+        let m = match res {
+            Ok(m) => m,
+            Err(e) => { let _ = fs::remove_dir_all(&staged); let _ = fs::remove_file(self.cfg.staging_dir().join(format!("{project}.extracting"))); self.set_state(project, State::Evicted)?; return Err(e); }
+        };
+        // The folder holds the data now: record that BEFORE settle(), which may block or be cut off (recover() then keeps the data).
+        self.set_state(project, State::Local)?;
+        self.gate.settle(&dir)?;
+        let (m, fp) = m;
+        let d = self.db();
+        d.set_mirror(project, &fp, &m.sha256)?; // any file the live folder has beyond the extract makes the next mirror rewrite the archive
+        d.touch(project, now())?;
+        Ok(true)
+    }
+
+    /// After the swap, `staged` is the old stub dir. Anything written into it between unmount and swap (Finder .DS_Store, an editor) is user data:
+    /// move it into the project, or into <staging>/recovered/<project>-<time> when the name is taken; never delete it. Failures are logged.
+    fn salvage_old_stub(&self, project: &str, dir: &std::path::Path, staged: &std::path::Path) {
+        let mut recovered: Option<PathBuf> = None;
+        // A writer that held a directory fd from before the swap can still create files here, so read again until the directory is really empty (RC11 N1).
+        loop {
+        let Ok(rd) = fs::read_dir(staged) else { break };
+        let entries: Vec<_> = rd.flatten().collect();
+        if entries.is_empty() {
+            match fs::remove_dir(staged) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => continue, // a file arrived after the read
+                Err(err) => { self.events.emit(Event::Error { project: project.into(), message: format!("restore cleanup left {}: {err}", staged.display()), code: "io".into() }); break }
             }
-            Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; Err(e) }
         }
+        let mut moved_any = false;
+        for e in entries {
+            // never replace: a user file may appear at `to` at any moment, and two gap writes of one name may come in different passes (RC12 O2)
+            let moved = match move_noreplace(&e.path(), &dir.join(e.file_name())) {
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let rec = recovered.get_or_insert_with(|| self.cfg.staging_dir().join("recovered").join(format!("{project}-{}", now()))).clone();
+                    fs::create_dir_all(&rec).and_then(|_| place_unique(&e.path(), &rec, &e.file_name()))
+                }
+                r => r,
+            };
+            match moved { Ok(()) => moved_any = true, Err(err) => self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }) }
+        }
+        if !moved_any { break } // nothing could be moved: stop, the leftover is kept for keep_leftover
+        }
+        if let Some(r) = recovered { self.events.emit(Event::Error { project: project.into(), message: r.display().to_string(), code: "recovered".into() }); }
+    }
+
+    /// A `<project>.tmp` that is still in staging before a restore is the old stub dir of an earlier restore (or a cut-off extract): move it to recovered/, never delete it.
+    fn keep_leftover(&self, project: &str, staged: &std::path::Path) -> Result<()> {
+        let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
+        let cut_off = marker.exists();
+        if !staged.exists() { let _ = fs::remove_file(&marker); return Ok(()); }
+        if dir_is_empty(staged) { let _ = fs::remove_file(&marker); return Ok(fs::remove_dir(staged)?); }
+        let rec = self.cfg.staging_dir().join("recovered");
+        fs::create_dir_all(&rec)?;
+        let mut to = rec.join(format!("{project}-{}-leftover", now()));
+        let mut n = 1; while to.symlink_metadata().is_ok() { to = rec.join(format!("{project}-{}-leftover-{n}", now())); n += 1; }
+        move_noreplace(staged, &to)?;
+        let _ = fs::remove_file(&marker);
+        // Only a proven cut-off extract may be called deletable (RC12 O3); anything else may be the old stub dir with the user's only copy of a write (RC13 R1).
+        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: if cut_off { "recovered_partial" } else { "recovered" }.into() });
+        Ok(())
     }
 
     /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.
@@ -316,5 +433,34 @@ impl Core {
             if let Err(e) = self.evict_if_eligible(&r.name) { errs.push((r.name, e)); }
         }
         Ok(errs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// RC12 O2: two same-name files from different passes both survive; nothing is replaced.
+    #[test]
+    fn same_name_files_get_unique_names_and_never_replace() {
+        let t = tempfile::tempdir().unwrap();
+        let (rec, src) = (t.path().join("rec"), t.path().join("src"));
+        fs::create_dir_all(&rec).unwrap(); fs::create_dir_all(&src).unwrap();
+        for (i, body) in ["one", "two", "three"].iter().enumerate() {
+            let p = src.join(format!("in{i}")); fs::write(&p, body).unwrap();
+            place_unique(&p, &rec, std::ffi::OsStr::new("README.md")).unwrap();
+        }
+        let mut got: Vec<_> = fs::read_dir(&rec).unwrap().map(|e| fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        got.sort();
+        assert_eq!(got, ["one", "three", "two"]);
+        assert!(rec.join("README (2).md").exists());
+        let (a, b) = (src.join("a"), src.join("b"));
+        fs::write(&a, "x").unwrap(); fs::write(&b, "y").unwrap();
+        assert_eq!(move_noreplace(&a, &b).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&b).unwrap(), "y");
+        assert!(a.exists(), "a refused move leaves the source");
+        let (d1, d2) = (src.join("d1"), src.join("d2"));
+        fs::create_dir(&d1).unwrap(); fs::create_dir(&d2).unwrap(); fs::write(d2.join("k"), "k").unwrap();
+        assert!(move_noreplace(&d1, &d2).is_err());
+        assert!(d2.join("k").exists());
     }
 }

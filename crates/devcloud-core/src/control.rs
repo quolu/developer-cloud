@@ -64,7 +64,8 @@ pub fn probe(cfg: &Config) -> Result<()> {
         if d.starts_with(&r) || r.starts_with(&d) { return bad(crate::Problem::RootsOverlap); }
     }
     if cfg.mount.is_none() && !cfg.remote_root.is_dir() { return bad(crate::Problem::ArchiveMissing); }
-    if !cfg.remote_root.is_dir() { if let Some(m) = &cfg.mount { crate::mount::ensure(m)?; } }
+    if let Some(m) = &cfg.mount { crate::mount::ensure_remote(m, &cfg.remote_root)?; }
+    if !cfg.remote_root.is_dir() { return bad(crate::Problem::ArchiveMissing); } // the same coded answer on every OS, mounted or not
     Core::test_remote(&cfg.remote_root)
 }
 
@@ -187,6 +188,15 @@ impl Engine {
 /// Client side: the CLI and a second app launch use this to reach the running daemon.
 pub struct Client { r: BufReader<Box<dyn std::io::Read + Send>>, w: Box<dyn Write + Send> }
 
+/// Unix sockets cannot have a path of 104 bytes or more (macOS; Linux 108): such a state folder can never reach a daemon, which must not look like "no daemon is running".
+pub fn path_problem(state_dir: &Path) -> Option<String> {
+    #[cfg(unix)]
+    { let n = state_dir.join("control.sock").as_os_str().len(); if n >= 104 { return Some(format!("cannot reach the daemon: the control socket path {} is {n} bytes, over the 103-byte limit; use a shorter state folder", state_dir.join("control.sock").display())); } }
+    #[cfg(not(unix))]
+    let _ = state_dir;
+    None
+}
+
 impl Client {
     /// Err = no live daemon for this state_dir.
     pub fn connect(state_dir: &Path) -> Result<Client> {
@@ -225,13 +235,14 @@ mod transport {
     }
     fn path(d: &Path) -> PathBuf { d.join("control.sock") }
     pub fn bind(d: &Path) -> Result<Listener> {
+        if super::path_problem(d).is_some() { return Err(Error::Invalid(crate::Problem::SocketPath)); } // coded so the app can say it in the user's language
         let p = path(d);
         let _ = std::fs::remove_file(&p); // stale socket of a dead daemon: the caller holds app.lock
         let l = UnixListener::bind(&p)?;
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
         Ok(Listener(l))
     }
-    pub fn connect(d: &Path) -> Result<Conn> { Ok(Conn(UnixStream::connect(path(d))?)) }
+    pub fn connect(d: &Path) -> Result<Conn> { if let Some(m) = super::path_problem(d) { return Err(Error::State(m)); } Ok(Conn(UnixStream::connect(path(d))?)) }
 }
 
 #[cfg(not(unix))]

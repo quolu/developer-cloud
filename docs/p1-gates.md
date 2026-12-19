@@ -9,4 +9,16 @@ Rootless FUSE mount only over *evicted* folders. Root getattr answers without hy
 No bind mounts, no kernel hook without entitlements. Candidates, in order: loopback `mount_webdav`/NFS userspace stub mounted by the user over the evicted dir (same lazy-detach swap), then autofs direct map. Checks: realpath, symlinks, .app/.xcresult after swap, Spotlight (.metadata_never_index on stubs).
 
 ## Windows (Cloud Filter API)
-Sync root on Developer; evicted folder = dehydrated placeholder; FETCH_PLACEHOLDERS from non-scanner pid blocks, core hydrates, CfRevertPlaceholder then native NTFS. Scanner pids (SearchIndexer, SearchProtocolHost, MsMpEng) get ERROR_CLOUD_FILE_NOT_IN_SYNC-style failure instead of triggering a restore. Behavior reference: nextcloud/desktop cfapi (study only, clean-room, MIT).
+Sync root on Developer; evicted folder = dehydrated placeholder; FETCH_PLACEHOLDERS from non-scanner pid blocks, core hydrates.
+
+Restore ordering (RC4 W1): `CfRevertPlaceholder` waits for every in-flight FETCH_PLACEHOLDERS callback of the folder, so no callback may wait for the project lock that the restore holds.
+
+| step | owner | what |
+|---|---|---|
+| callback arrives | `waiters.enter` | kept (many per project); `None` once the folder is filled = completed at once |
+| fill | `remove_stub_and_activate_local` | rename staged folder into the placeholder, then `waiters.activate` releases ALL kept callbacks |
+| row | `Core::hydrate` | state LOCAL is written before `settle` (data is in the folder) |
+| native | `settle` | `CfRevertPlaceholder`, then `waiters.settled` |
+| crash in settle | `recover` / next `hydrate` | LOCAL row + folder still a stub = retry `settle`, never EVICTED |
+
+State x event: HYDRATING --fill ok--> LOCAL (placeholder) --settle ok--> LOCAL (native); HYDRATING --extract fail--> EVICTED; LOCAL (placeholder) --crash--> LOCAL (placeholder) --recover/hydrate--> LOCAL (native). Scanner pids (SearchIndexer, SearchProtocolHost, MsMpEng) get ERROR_CLOUD_FILE_NOT_IN_SYNC-style failure instead of triggering a restore. Behavior reference: nextcloud/desktop cfapi (study only, clean-room, MIT).
