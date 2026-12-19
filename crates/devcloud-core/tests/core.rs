@@ -627,3 +627,60 @@ fn read_meta_rejects_another_projects_meta() {
     fs::copy(e.remote.join("Kikoeru.meta.json"), e.remote.join("other.meta.json")).unwrap();
     assert!(devcloud_core::archive::read_meta(&e.remote, "other").unwrap().is_none());
 }
+
+/// z8: status reads the sizes recorded at mirror time; it never opens the share, and a state change does not discard them.
+#[test]
+fn snapshot_sizes_come_from_the_db_not_the_remote() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let s = e.core.snapshot().unwrap();
+    assert!(s.freed_bytes > 0 && s.remote_bytes > 0);
+    let moved = e.remote.with_extension("gone");
+    fs::rename(&e.remote, &moved).unwrap(); // any remote read from here on would fail or find nothing
+    let again = e.core.snapshot().unwrap();
+    assert_eq!((again.freed_bytes, again.remote_bytes), (s.freed_bytes, s.remote_bytes));
+    fs::rename(&moved, &e.remote).unwrap();
+}
+
+/// z8: a database written before the size columns existed gets them filled from the archive meta by the daemon cycle, a few per call.
+#[test]
+fn old_rows_get_their_sizes_filled_in_the_background() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let want = e.core.snapshot().unwrap();
+    rusqlite::Connection::open(e.core.cfg.state_dir.join("state.sqlite")).unwrap().execute("UPDATE projects SET remote_size=0, uncompressed_bytes=0", []).unwrap();
+    assert_eq!(e.core.snapshot().unwrap().remote_bytes, 0);
+    assert_eq!(e.core.backfill_sizes(8), 1);
+    let got = e.core.snapshot().unwrap();
+    assert_eq!((got.freed_bytes, got.remote_bytes), (want.freed_bytes, want.remote_bytes));
+    assert_eq!(e.core.backfill_sizes(8), 0, "nothing left to fill");
+}
+
+/// z8: more restores than the limit queue instead of all extracting at once.
+#[test]
+fn restores_beyond_the_limit_queue() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    struct Slow { now: AtomicUsize, max: AtomicUsize }
+    impl OsTransparentGate for Slow {
+        fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+        fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+            let n = self.now.fetch_add(1, SeqCst) + 1;
+            self.max.fetch_max(n, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            self.now.fetch_sub(1, SeqCst);
+            MarkerGate.remove_stub_and_activate_local(d, s)
+        }
+        fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+    }
+    let e = env(&[]);
+    let names: Vec<String> = (0..8).map(|i| format!("p{i}")).collect();
+    for n in &names { make_project(&e.root, n); assert!(e.core.evict_at(n, u64::MAX / 2).unwrap()); }
+    let gate = Arc::new(Slow { now: 0.into(), max: 0.into() });
+    let c = Arc::new(Core::new(e.core.cfg.clone(), gate.clone()).unwrap());
+    let hs: Vec<_> = names.iter().map(|n| { let (c, n) = (c.clone(), n.clone()); std::thread::spawn(move || c.hydrate(&n).unwrap()) }).collect();
+    for h in hs { assert!(h.join().unwrap()); }
+    let max = gate.max.load(SeqCst);
+    assert!((2..=3).contains(&max), "up to 3 extracts at once, saw {max}");
+}

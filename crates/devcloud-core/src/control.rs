@@ -194,7 +194,10 @@ impl Engine {
 }
 
 /// Client side: the CLI and a second app launch use this to reach the running daemon.
-pub struct Client { r: BufReader<Box<dyn std::io::Read + Send>>, w: Box<dyn Write + Send> }
+pub struct Client { r: BufReader<Box<dyn std::io::Read + Send>>, w: Box<dyn Write + Send>, set_timeout: Box<dyn Fn(Option<Duration>) + Send> }
+
+/// How long a query waits for the daemon's answer. Restore/evict requests run as long as the work does, so they are not limited.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Unix sockets cannot have a path of 104 bytes or more (macOS; Linux 108): such a state folder can never reach a daemon, which must not look like "no daemon is running".
 pub fn path_problem(state_dir: &Path) -> Option<String> {
@@ -210,13 +213,26 @@ impl Client {
     pub fn connect(state_dir: &Path) -> Result<Client> {
         let mut conn = transport::connect(state_dir)?;
         let w = conn.writer()?;
-        Ok(Client { r: BufReader::new(conn.reader()), w: Box::new(w) })
+        let set_timeout = conn.timeout_setter();
+        Ok(Client { r: BufReader::new(conn.reader()), w: Box::new(w), set_timeout })
     }
     pub fn call(&mut self, req: &Request) -> Result<Response> {
+        let long = matches!(req, Request::EvictNow { .. } | Request::HydrateNow { .. } | Request::RestoreAllAndSave { .. });
+        self.call_within(req, if long { None } else { Some(REPLY_TIMEOUT) })
+    }
+    pub fn call_within(&mut self, req: &Request, limit: Option<Duration>) -> Result<Response> {
         writeln!(self.w, "{}", serde_json::to_string(req)?)?;
         self.w.flush()?;
         let mut l = String::new();
-        if self.r.read_line(&mut l)? == 0 { return Err(Error::State("daemon closed the connection".into())); }
+        (self.set_timeout)(limit);
+        let n = self.r.read_line(&mut l);
+        (self.set_timeout)(None); // the event stream after SubscribeEvents waits without limit
+        match n {
+            Ok(0) => return Err(Error::State("daemon closed the connection".into())),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Err(Error::State(format!("the daemon did not answer within {} s; it is busy (for example restoring many folders). Try again in a moment.", limit.map_or(0, |d| d.as_secs_f32().round() as u64)))),
+            Err(e) => return Err(e.into()),
+            Ok(_) => {}
+        }
         Ok(serde_json::from_str(&l)?)
     }
     /// After a successful SubscribeEvents call: next pushed event (None when the daemon went away).
@@ -240,6 +256,7 @@ mod transport {
         pub fn writer(&mut self) -> std::io::Result<UnixStream> { self.0.try_clone() }
         pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
         pub fn token(&self) -> Option<String> { None }
+        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.try_clone().unwrap(); Box::new(move |d| { let _ = s.set_read_timeout(d); }) }
     }
     fn path(d: &Path) -> PathBuf { d.join("control.sock") }
     pub fn bind(d: &Path) -> Result<Listener> {
@@ -265,6 +282,7 @@ mod transport {
         pub fn writer(&mut self) -> std::io::Result<TcpStream> { self.0.try_clone() }
         pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
         pub fn token(&self) -> Option<String> { self.1.clone() }
+        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.try_clone().unwrap(); Box::new(move |d| { let _ = s.set_read_timeout(d); }) }
     }
     fn path(d: &Path) -> PathBuf { d.join("control.port") }
     // shortcut: token from the OS-seeded RandomState hasher, upgrade to a CSPRNG crate (getrandom) when this carries more than same-user loopback control.

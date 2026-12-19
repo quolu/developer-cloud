@@ -207,3 +207,17 @@ fn long_control_socket_path_is_reported() {
     assert!(Client::connect(&long).is_err());
     assert!(devcloud_core::control::path_problem(std::path::Path::new("/tmp/short")).is_none());
 }
+
+/// z8: a daemon that never answers makes the CLI give up with a clear message instead of waiting for ever.
+#[cfg(unix)]
+#[test]
+fn client_gives_up_when_the_daemon_does_not_answer() {
+    let t = tempfile::tempdir().unwrap();
+    let l = std::os::unix::net::UnixListener::bind(t.path().join("control.sock")).unwrap();
+    let h = std::thread::spawn(move || { let c = l.accept().unwrap(); std::thread::sleep(std::time::Duration::from_secs(2)); drop(c); });
+    let mut c = devcloud_core::control::Client::connect(t.path()).unwrap();
+    let t0 = std::time::Instant::now();
+    let e = c.call_within(&Request::GetSnapshot, Some(std::time::Duration::from_millis(200))).unwrap_err().to_string();
+    assert!(t0.elapsed() < std::time::Duration::from_secs(1) && e.contains("did not answer"), "{e}");
+    h.join().unwrap();
+}
