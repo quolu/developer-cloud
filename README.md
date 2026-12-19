@@ -57,7 +57,7 @@ OS gate: FUSE | WebDAV | Cloud Filter ──────────────
                                                           your archive folder / share
 ```
 
-Idle time comes from Developer Cloud's own activity database plus the newest file time in the tree, not from OS access times; a busy folder restarts its idle clock. The design notes are in `docs/`.
+Idle time comes from Developer Cloud's own activity database plus the newest file time in the tree, not from OS access times; a busy folder restarts its idle clock. The design notes are in `docs/` (start with `docs/architecture.md`).
 
 ## Build and test
 

@@ -5,6 +5,7 @@ Thanks for helping. Developer Cloud moves people's project folders, so changes a
 ## Ground rules
 - **One latest copy.** No history, `.bak`, `.old` or trash copies of archives. A local folder is deleted only after the archive was read back and its SHA-256 matched.
 - **Every guard names what it protects** and clears by itself when that condition ends (see `docs/`). Do not add a refusal "to be safe" without saying what it protects.
+- **Ports and states live in `docs/architecture.md`.** A change to a port, a state or a transition updates that file in the same PR.
 - **Pause never blocks hydration.** Opening an evicted folder always restores it.
 - **No secrets in files or logs.** Passwords go through the OS secret store only; log lines pass `events::redact`.
 - **Permissive dependencies only** (MIT / Apache-2.0 / BSD / ISC / Zlib / Unlicense). `scripts/check-licenses.py` enforces it.

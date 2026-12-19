@@ -1,0 +1,86 @@
+# Developer Cloud architecture: ports and state machines
+
+This is the canonical contract of the workspace. Every crate talks to another only through the ports below. Change this file in the same PR as any change to a port, a state, or a transition.
+
+## Modules and ports
+
+| Module (crate) | Owns | Provides | Uses |
+|---|---|---|---|
+| `devcloud-core` | project rows (`<state_dir>/state.sqlite`), per-project locks, archives in `remote_root`, event bus | P2, P5 server | P1, P3, P4 (read) |
+| `gate-linux`, `gate-macos`, `gate-windows` | the stub over an evicted folder (FUSE mount / loopback WebDAV mount / cfapi placeholder) | P1 | P2 `hydrate` callback |
+| `devcloud` (CLI) | nothing persistent | `devcloud serve` (headless daemon) | P2, P5 client |
+| `devcloud-app` | window, tray, setup wizard, autostart entry, SMB password entries | P6 | P2, P4, P5 |
+
+| Port | Provider -> consumer | Interface | State owner | Failure and self-exit |
+|---|---|---|---|---|
+| P1 OsTransparentGate | gate crate -> `devcloud-core` | `install_stub(dir)`, `remove_stub_and_activate_local(dir, staged)` (Ok = swap committed), `is_stub(dir)`, `is_attached(dir)`, `settle(dir)`, `fills_in_place()`; callback `hydrate(project)` on the first real child access | the OS stub at `<developer_root>/<project>` | Remote unreachable: the access fails at once with an OS error; the next access retries. Stale mounts under `developer_root` are swept at gate start. `MarkerGate` (marker file `.devcloud-stub`) is a test double only: no shipped binary constructs it. |
+| P2 DevCloudCore | `devcloud-core` -> app, `devcloud serve`, CLI | `Core::new` (daemon: `recover()`), `Core::offline` (no gate, no `recover()`), `restore_stubs`, `scan`/`status`, `pin`/`unpin`, `mirror_if_dirty`, `evict_at`, `hydrate`, `cycle`, `set_paused`, `reload_config`, `snapshot` | `state.sqlite` + `locks/*.lock` | Per-project single flight. A local body is deleted only after the archive read-back matches. A folder is LOCAL only when it holds user data (see "Project states"). |
+| P3 RemoteArchiveStorage | any mounted directory or SMB share -> `devcloud-core` | read/write/rename/delete of `<project>.tar.zst` and `<project>.meta.json` in `remote_root`; `test_remote` writes, reads back and deletes `.devcloud-probe-<nonce>`; optional `[mount]` re-mount (macOS `mount_smbfs` over a pty, Linux `gio mount`, Windows UNC) | the share owns availability; the core owns its objects | Unreachable (5 s probe): mirror/evict abort, local body untouched, next cycle retries. One latest copy, no history. |
+| P4 HostCredentialStore | OS secret store -> `devcloud-app` (write) and `devcloud-core::mount` (read) | entry service `devcloud-smb:<host>`, account `<user>`; `store`/`has`/`get`/`delete`. `<host>` and `<user>` are always trimmed by the one key function every caller uses. | the user's login keychain / Credential Manager / Secret Service | Missing or locked store: the mount reports `credentials needed`; local folders stay untouched. Never in config.toml, state.sqlite, argv or logs. |
+| P5 AppControlPort | running daemon (app or `devcloud serve`) -> app window, CLI | JSON lines over `<state_dir>/control.sock` (0600, Unix) or `127.0.0.1:<port>` + per-user token file (Windows). Ops: Ping, ShowDashboard, GetSnapshot, SubscribeEvents, Pin, Unpin, EvictNow, HydrateNow, SetPaused, GetConfig, TestRemote, SaveConfig, RestoreAllAndSave, SetAutostart, GetLogs, Shutdown. `Ping` and `ShowDashboard` answer whether the daemon has a window. | the running daemon | No daemon: the CLI runs `status`, `pin`, `unpin`, `mirror`, `pause`, `resume` on `Core::offline`; `evict` and `hydrate` exit with a usage error that says they need the app or `devcloud serve`. |
+| P6 OsDesktopIntegration | `devcloud-app` platform modules -> UI | tray status, folder picker, open in file manager, autostart on/off, P4 writes | desktop session, autostart entry | No tray host: the app keeps running with window + IPC. |
+
+### P1 on macOS: the loopback WebDAV listener
+
+- One in-process HTTP server on `127.0.0.1:<random port>`, mounted per evicted folder with `mount_webdav -S -o nobrowse,rdonly`; restore swaps with `renamex_np(RENAME_SWAP)`.
+- Boundary: the listener serves only the mounts this daemon made. A request must carry a per-run secret that is not visible to other users (not in the mount table, argv or the URL); anything else gets 401 and never starts a restore.
+- Paths: the request path is percent-decoded once, split into `<project>/<rel>`, and `rel` is accepted only if every component is a normal name (no `..`, no root, no prefix). The served file must resolve inside the staged folder of that project; otherwise 404 and no restore.
+
+## Project states (persisted in `state.sqlite`)
+
+| State | Event | Condition | Next | Action / invariant |
+|---|---|---|---|---|
+| (new dir) | scan | top-level non-dot directory | LOCAL | `last_active = max_mtime(tree)` |
+| LOCAL | pin / unpin | user | LOCAL | `pinned` flag; a pinned project is never evicted |
+| LOCAL | evict eligible | not paused, idle >= `idle_secs`, safety guard OK, remote up | MIRRORING | single flight; write `.tar.zst.tmp`, read back SHA-256 |
+| MIRRORING | verified | SHA-256 + atomic rename + post-check OK | EVICTING | move body aside to `.devcloud-staging/<p>.evict.tmp` |
+| MIRRORING | failed / changed / restart | | LOCAL | sweep remote `.tmp`; body untouched |
+| EVICTING | stub installed | aside fingerprint == row | EVICTED | delete aside |
+| EVICTING | stub installed | aside changed after the archive | EVICTED | move aside to `recovered/`, never delete |
+| EVICTING | stub failed | | LOCAL | rename aside back |
+| EVICTING | restart | aside exists, dir empty/missing | LOCAL | restore aside before any `.tmp` sweep |
+| EVICTING | restart | no aside, dir stub/missing/empty | EVICTED | re-install stub |
+| EVICTED | caller access / Restore | non-scanner caller or user | HYDRATING | single flight, remote up, extract to `<p>.tmp` with SHA-256 |
+| EVICTED | scanner probe | indexer, parent listing | EVICTED | answered without restore |
+| EVICTED | daemon start (`restore_stubs`) | folder is a gate stub | EVICTED | nothing |
+| EVICTED | daemon start | folder missing, empty, or holding only the `.devcloud-stub` marker | EVICTED | remove the marker, install the gate stub; never LOCAL |
+| EVICTED | daemon start | folder holds user files | LOCAL | the folder is the live copy (restored by hand) |
+| HYDRATING | activated | swap committed | LOCAL | fingerprint recorded; writes in the old stub moved in or to `recovered/` |
+| HYDRATING | failed | off-LAN / bad SHA / unmount error | EVICTED | sweep staging, stub stays, error returned at once |
+| HYDRATING | restart | dir stub/missing/empty | EVICTED | re-install stub |
+| HYDRATING | restart | dir holds data | LOCAL | swap had completed |
+
+Offline CLI (no daemon) never changes a row to MIRRORING/EVICTING/EVICTED/HYDRATING except through `mirror` (LOCAL -> MIRRORING -> LOCAL).
+
+## Daemon lifecycle (app and `devcloud serve`)
+
+| State | Event | Condition | Next | Action |
+|---|---|---|---|---|
+| (launch) | lock held | peer answers with a window | (exit 0) | peer shows its window |
+| (launch) | lock held | peer is headless (`devcloud serve`) | (exit 0) | the app tells the user, in its own dialog, that Developer Cloud runs as a background service and how to stop it |
+| (launch) | lock acquired, no config | | UNCONFIGURED | tray "Setup needed", wizard |
+| (launch) | lock acquired, config | | STARTING | gate start, `recover()`, `restore_stubs()` |
+| UNCONFIGURED | setup completed | config saved | STARTING | |
+| STARTING | save settings | engine not up yet | STARTING | the request waits and is applied as SaveConfig once the engine is up; never a second engine |
+| STARTING | started | remote up / down / paused | ONLINE / OFFLINE / PAUSED | 60 s lifecycle loop starts (one per process) |
+| STARTING | start failed | | START_FAILED | error banner, config kept |
+| START_FAILED | save settings | valid | STARTING | save config, start the engine once |
+| ONLINE / OFFLINE / PAUSED | cycle failed | e.g. `developer_root` briefly unreadable | same | log line + Error event; next tick (60 s) retries; the loop never ends on an error |
+| ONLINE | remote lost | | OFFLINE | in-flight mirror aborted, body untouched |
+| OFFLINE | remote back | | ONLINE (PAUSED if paused) | |
+| ONLINE / OFFLINE | pause / resume | | PAUSED / previous | restore stays active while paused |
+| any running | save settings | `developer_root` unchanged | same | hot reload |
+| any running | save settings | `developer_root` changed, 0 evicted | same | saved; "Restart now" |
+| any running | save settings | `developer_root` changed, N evicted | same | refused; offer "Restore all, then switch" |
+| any | quit / Shutdown | | (exit 0) | drain in-flight work, close IPC, release lock |
+| any (app) | ShowDashboard event | | same | window shown; no event may drop a pending ShowDashboard |
+
+## Release artifacts
+
+| OS | Artifact | Contents | Requirement |
+|---|---|---|---|
+| Linux x86_64 | tar.gz, name carries the version | `devcloud-app`, `devcloud`, install.sh, .desktop, service unit, LICENSE, third-party notices | glibc baseline enforced by `scripts/check-glibc.sh` equals the README promise |
+| macOS universal (arm64 + x86_64) | zip, name carries the version | `Developer Cloud.app` (LICENSE + notices in Resources), `devcloud` | Developer ID signed (hardened runtime) and notarized + stapled; the release job fails instead of uploading an ad-hoc build |
+| Windows x86_64 | zip, name carries the version | `DeveloperCloud.exe`, `devcloud.exe`, LICENSE, third-party notices | |
+
+Every Release carries `SHA256SUMS` for its artifacts.
