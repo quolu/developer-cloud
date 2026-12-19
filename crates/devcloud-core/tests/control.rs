@@ -181,8 +181,6 @@ fn probe_rejects_empty_and_overlapping_remote() {
     assert!(devcloud_core::control::probe(&cfg).is_err(), "missing folder");
 }
 
-/// RC9 K15: a state folder whose control socket path is over the Unix limit must report that the daemon cannot be reached, not look like "no daemon".
-#[cfg(unix)]
 /// RC13 F1: the share is mounted but the archive subfolder is missing: ArchiveMissing, and no second mount attempt.
 #[cfg(target_os = "linux")]
 #[test]
@@ -195,6 +193,8 @@ fn missing_subfolder_on_a_mounted_share_is_archive_missing_without_mounting() {
     assert!(matches!(e, devcloud_core::Error::Invalid(devcloud_core::Problem::ArchiveMissing)), "{e:?}");
 }
 
+/// RC9 K15: a state folder whose control socket path is over the Unix limit must report that the daemon cannot be reached, not look like "no daemon".
+#[cfg(unix)]
 #[test]
 fn long_control_socket_path_is_reported() {
     let long = std::path::PathBuf::from(format!("/tmp/{}", "a".repeat(110)));
