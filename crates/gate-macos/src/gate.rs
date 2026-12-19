@@ -51,10 +51,29 @@ impl MacGate {
 /// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
 fn is_under(mp: &str, root: &str) -> bool { Path::new(mp).starts_with(root) }
 
+/// The programs that look the credential up when mounting (and `security` itself, which deletes the item).
+const TRUSTED_READERS: [&str; 3] = ["/usr/bin/security", "/System/Library/Filesystems/webdav.fs/Support/webdavfs_agent", "/sbin/mount_webdav"];
+
+/// How long mount_webdav may take. It returns within a second or two when the credential is readable; a hang means a dialog or a dead server.
+const MOUNT_LIMIT: Duration = Duration::from_secs(30);
+
+/// Runs `c` for at most `limit`; a command that is still running then is killed and reported as an error (its stderr so far included).
+fn run_bounded(mut c: Command, limit: Duration) -> std::io::Result<std::process::Output> {
+    let mut ch = c.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
+    let t = std::time::Instant::now();
+    loop {
+        if ch.try_wait()?.is_some() { return ch.wait_with_output(); }
+        if t.elapsed() >= limit { let _ = ch.kill(); let _ = ch.wait(); return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("did not finish within {} s (a Keychain dialog may be waiting)", limit.as_secs()))); }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// mount_webdav (-S: no dialog) finds its credentials in the login keychain. The secret goes in over `security -i`'s stdin, never argv, the URL or the mount table.
 fn keychain_remember(port: u16, secret: &str) -> Result<()> {
     let mut c = Command::new("security").arg("-i").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().map_err(io)?;
-    writeln!(c.stdin.take().unwrap(), "add-internet-password -A -U -a {} -s 127.0.0.1 -r http -P {port} -w {secret}", guard::USER).map_err(io)?;
+    // -T: the apps that may read the item without asking the user. A bare `security -i` item trusts only /usr/bin/security, and webdavfs_agent would then block on a Keychain dialog.
+    let trusted: String = TRUSTED_READERS.iter().filter(|p| Path::new(p).exists()).map(|p| format!(" -T {p}")).collect();
+    writeln!(c.stdin.take().unwrap(), "add-internet-password -U -a {} -s 127.0.0.1 -r http -P {port}{trusted} -w {secret}", guard::USER).map_err(io)?;
     let o = c.wait_with_output().map_err(io)?;
     if o.status.success() { Ok(()) } else { Err(Error::State(format!("keychain: {}", String::from_utf8_lossy(&o.stderr).trim()))) }
 }
@@ -81,9 +100,14 @@ impl OsTransparentGate for MacGate {
         let p = Arc::new(Project { dir: dir.to_path_buf(), phase: Mutex::new(Phase::Stub), cv: Condvar::new(), last: Mutex::new(std::time::Instant::now()) });
         self.shared.projects.lock().unwrap().insert(name.clone(), p);
         let url = format!("http://127.0.0.1:{}/{}/", self.port, pct(&name));
-        let st = Command::new("mount_webdav").args(["-S", "-o", "nobrowse,rdonly", &url]).arg(dir).output().map_err(io)?;
-        if !st.status.success() { self.shared.projects.lock().unwrap().remove(&name); return Err(Error::State(format!("mount_webdav: {}", String::from_utf8_lossy(&st.stderr)))); }
-        Ok(())
+        let mut c = Command::new("mount_webdav");
+        c.args(["-S", "-o", "nobrowse,rdonly", &url]).arg(dir);
+        let fail = |why: String| { self.shared.projects.lock().unwrap().remove(&name); umount(dir, true, 5); Error::State(format!("mount_webdav: {why}")) }; // a half-made mount must not stay under the project path
+        match run_bounded(c, MOUNT_LIMIT) {
+            Ok(st) if st.status.success() => Ok(()),
+            Ok(st) => Err(fail(String::from_utf8_lossy(&st.stderr).into_owned())),
+            Err(e) => Err(fail(e.to_string())),
+        }
     }
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
