@@ -14,6 +14,9 @@ pub trait OsTransparentGate: Send + Sync {
     /// After the folder holds the data (and the row is LOCAL): finish what must not hold the project lock hostage or must survive
     /// a crash, e.g. Windows turns the filled placeholder into plain NTFS. Retried by hydrate() / recover() while `is_stub` still says stub.
     fn settle(&self, _project_dir: &Path) -> Result<()> { Ok(()) }
+    /// True when a restore fills the existing stub folder in place instead of swapping it (Windows cfapi): then `staged_dir` only ever holds
+    /// archive data (never the old stub dir with a user's write), and a non-stub folder under an EVICTED row may be a partial fill, not user data.
+    fn fills_in_place(&self) -> bool { false }
 }
 
 pub const STUB_MARKER: &str = ".devcloud-stub";
