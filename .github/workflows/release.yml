@@ -11,10 +11,11 @@ jobs:
     strategy:
       matrix:
         include:
-          - { os: ubuntu-latest,  build: "sh packaging/linux/package.sh",                                         files: "dist/*.tar.gz" }
+          - { os: ubuntu-latest,  container: "rust:1-bookworm", build: "sh packaging/linux/package.sh && sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud", files: "dist/*.tar.gz" }
           - { os: macos-latest,   build: "sh packaging/macos/build-app.sh && ditto -c -k --keepParent 'dist/Developer Cloud.app' dist/DeveloperCloud-macos.zip", files: "dist/DeveloperCloud-macos.zip" }
           - { os: windows-latest, build: "powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1", files: "dist/*.zip" }
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }} # Linux only: Debian 12 (glibc 2.36) baseline
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

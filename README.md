@@ -20,7 +20,7 @@
 
 1. Download the package for your system from the [releases page](https://github.com/quolu/developer-cloud/releases) (or build it, see below).
 2. Start **Developer Cloud**:
-   - **Linux**: unpack the tarball, run `./install.sh`, then start *Developer Cloud* from your menu. The tray icon needs a StatusNotifier host (KDE; GNOME with the AppIndicator extension).
+   - **Linux** (Debian 12 / Ubuntu 22.04 or newer, glibc 2.36 or newer): unpack the tarball, run `./install.sh`, then start *Developer Cloud* from your menu. The tray icon needs a StatusNotifier host (KDE; GNOME with the AppIndicator extension).
    - **macOS**: copy `Developer Cloud.app` to Applications and open it. It lives in the menu bar.
    - **Windows**: unzip and run `DeveloperCloud.exe`. It lives in the notification area.
 3. The setup wizard asks for your projects folder, where idle folders should go (a folder, or an SMB share with a *Test connection* button) and how long "idle" is. About two minutes.
