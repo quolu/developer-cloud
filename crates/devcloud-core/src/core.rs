@@ -98,8 +98,8 @@ pub struct Core {
     guard: RwLock<SafetyGuard>,
     hot: RwLock<Hot>,
     online: AtomicBool,
-    /// (when, freed_bytes, remote_bytes): sizes come from the remote meta files, so they are cached.
-    sizes: Mutex<Option<(std::time::Instant, u64, u64)>>,
+    /// Full extracts running now (queued callers wait on the condvar): one SMB link shared by dozens of extracts made every one of them crawl (fox).
+    extracts: (Mutex<usize>, std::sync::Condvar),
     /// Per project: (restore attempts finished, last failure as (text, remote unreachable)). A caller that waited on the project lock while an attempt failed gets that failure instead of starting another full extract.
     hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,
 }
@@ -108,6 +108,11 @@ pub struct Core {
 /// also excludes other threads of this process, not only other processes.
 #[allow(dead_code)] // the File is held only for its lock
 struct Flight(File);
+
+/// Most full archive extracts running at once; further restores queue.
+const MAX_EXTRACTS: usize = 3;
+struct ExtractSlot<'a>(&'a (Mutex<usize>, std::sync::Condvar));
+impl Drop for ExtractSlot<'_> { fn drop(&mut self) { *self.0.0.lock().unwrap() -= 1; self.0.1.notify_one(); } }
 
 impl Core {
     /// The daemon's Core: settles half-finished transitions first (only the daemon owns the real gate and the staging folders).
@@ -123,7 +128,7 @@ impl Core {
         let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
         let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
         let hot = RwLock::new(Hot { idle_secs: cfg.idle_secs, zstd_level: cfg.zstd_level, remote_root: cfg.remote_root.clone(), mount: cfg.mount.clone() });
-        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), sizes: Mutex::new(None), hydrations: Mutex::new(Default::default()) })
+        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), extracts: Default::default(), hydrations: Mutex::new(Default::default()) })
     }
 
     pub fn hot(&self) -> Hot { self.hot.read().unwrap().clone() }
@@ -133,7 +138,6 @@ impl Core {
     pub fn reload_config(&self, new: &Config) {
         *self.hot.write().unwrap() = Hot { idle_secs: new.idle_secs, zstd_level: new.zstd_level, remote_root: new.remote_root.clone(), mount: new.mount.clone() };
         *self.guard.write().unwrap() = SafetyGuard::new(&new.pins);
-        *self.sizes.lock().unwrap() = None;
         self.events.emit(Event::ConfigUpdated);
     }
 
@@ -147,7 +151,6 @@ impl Core {
 
     fn set_state(&self, project: &str, s: State) -> Result<()> {
         self.db().set_state(project, s)?;
-        *self.sizes.lock().unwrap() = None; // archive sizes change with every transition
         self.events.emit(Event::ProjectStateChanged { project: project.into(), state: s.as_str().into() });
         Ok(())
     }
@@ -159,19 +162,11 @@ impl Core {
         if self.paused() { DaemonState::Paused } else if self.online.load(Ordering::Relaxed) { DaemonState::Online } else { DaemonState::Offline }
     }
 
-    /// Everything the tray and dashboard draw. Never blocks on the remote: sizes are cached (30s) and read only while the remote is known to be up.
+    /// Everything the tray and dashboard draw. Reads only the local DB (sizes are recorded at mirror/restore): never touches the remote, so it stays fast under any restore load.
     pub fn snapshot(&self) -> Result<Snapshot> {
         let rows = self.scan()?;
-        let stale = self.sizes.lock().unwrap().map_or(true, |s| s.0.elapsed() > Duration::from_secs(30));
-        if stale && self.online.load(Ordering::Relaxed) {
-            let root = self.remote_root();
-            let (mut freed, mut remote) = (0, 0);
-            for r in &rows {
-                if let Ok(Some(m)) = archive::read_meta(&root, &r.name) { remote += m.size; if r.state == State::Evicted { freed += m.uncompressed_bytes; } }
-            }
-            *self.sizes.lock().unwrap() = Some((std::time::Instant::now(), freed, remote));
-        }
-        let (freed_bytes, remote_bytes) = self.sizes.lock().unwrap().map_or((0, 0), |s| (s.1, s.2));
+        let remote_bytes = rows.iter().map(|r| r.remote_size).sum();
+        let freed_bytes = rows.iter().filter(|r| r.state == State::Evicted).map(|r| r.uncompressed_bytes).sum();
         // a folder pinned in config.toml is protected by the guard, so it shows as pinned too
         let guard = self.guard.read().unwrap();
         let projects = rows.into_iter().map(|r| ProjectInfo { pinned: r.pinned || guard.pins.contains(&r.name), name: r.name, state: r.state.as_str().into(), last_active: r.last_active }).collect();
@@ -314,7 +309,7 @@ impl Core {
         let res = archive::write_archive(&dir, &self.hot().remote_root, project, self.hot().zstd_level, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
         self.set_state(project, State::Local)?;
         let m = res?.ok_or_else(|| Error::Invalid(crate::Problem::Changed))?;
-        self.db().set_mirror(project, &fp, &m.sha256)?;
+        self.db().set_mirror(project, &fp, &m)?;
         Ok((m, true))
     }
 
@@ -402,6 +397,7 @@ impl Core {
             // a marker proves a later leftover is only a cut-off extract (no user writes in it); the old stub dir never has one (RC13 R1)
             let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
             fs::write(&marker, b"")?;
+            let _permit = self.extract_slot(); // held until the swap is done
             let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
             let _ = fs::remove_file(&marker);
             // The mirror record must describe the ARCHIVE: fingerprint the extracted tree before the swap, never the live folder afterwards (RC12 O1)
@@ -420,9 +416,24 @@ impl Core {
         self.gate.settle(&dir)?;
         let (m, fp) = m;
         let d = self.db();
-        d.set_mirror(project, &fp, &m.sha256)?; // any file the live folder has beyond the extract makes the next mirror rewrite the archive
+        d.set_mirror(project, &fp, &m)?; // any file the live folder has beyond the extract makes the next mirror rewrite the archive
         d.touch(project, now())?;
         Ok(true)
+    }
+
+    /// Waits until fewer than MAX_EXTRACTS full extracts run; the slot frees when the guard drops.
+    fn extract_slot(&self) -> ExtractSlot<'_> {
+        let mut n = self.extracts.0.lock().unwrap();
+        while *n >= MAX_EXTRACTS { n = self.extracts.1.wait(n).unwrap(); }
+        *n += 1;
+        ExtractSlot(&self.extracts)
+    }
+
+    /// Records the archive sizes of rows mirrored before they were kept in the DB (at most `limit` per call, remote reads only here).
+    pub fn backfill_sizes(&self, limit: usize) -> usize {
+        let todo: Vec<String> = self.db().list().unwrap_or_default().into_iter().filter(|r| r.remote_size == 0 && (r.state == State::Evicted || !r.fingerprint.is_empty())).take(limit).map(|r| r.name).collect();
+        let root = self.remote_root();
+        todo.iter().filter(|n| matches!(archive::read_meta(&root, n), Ok(Some(m)) if self.db().set_sizes(n, &m).is_ok())).count()
     }
 
     /// After the swap, `staged` is the old stub dir. Anything written into it between unmount and swap (Finder .DS_Store, an editor) is user data:
@@ -481,7 +492,7 @@ impl Core {
     pub fn cycle(&self) -> Result<Vec<(String, Error)>> {
         let mut errs = vec![];
         let rows = self.scan()?;
-        self.refresh_online();
+        if self.refresh_online() { self.backfill_sizes(8); }
         // Pause stops only this background eviction. hydrate() never reads the flag, so opening an evicted folder always restores it.
         if self.paused() { return Ok(errs); }
         for r in rows {

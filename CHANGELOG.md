@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- `devcloud status` and the tray no longer read the share: archive sizes are stored in the state DB when a project is mirrored or restored (older rows are filled by the daemon cycle, 8 per minute), the size cache and its wipe on every state change are gone. The CLI gives up with a clear message when the daemon does not answer within 60 s. At most 3 folders restore (extract) at once; the others queue.
 - macOS: the first mount after the wizard no longer stops on a Keychain dialog: the app reads its own saved password in-process; the security tool is only the fallback when no reader is registered.
 - Project names that differ only in case (Kikoeru / kikoeru) no longer share one archive on a case-insensitive share: the second gets its own file name, and a meta that names another project is never taken as this project's.
 - Linux: mounting a password-protected share answers the prompts gio actually prints (it asks only Domain and Password when the URL names the user), so the password no longer lands in the domain prompt.
