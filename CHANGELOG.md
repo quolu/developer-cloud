@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- Windows: "delete saved password" removes the server's Credential Manager entry only when it belongs to that user.
 - Windows restore after a cut-off earlier restore (live deploy): a placeholder that already holds part or all of the tree is merged into (never replaced; a differing file keeps the archive copy in recovered/), callers that waited during a failed restore no longer each start another full extract, a leftover extract is deleted instead of reported as possible user data, and a partial folder is never adopted as LOCAL.
 - `devcloud stop` now quits the desktop app (Shutdown runs the same Quit path as the tray), and SIGTERM / SIGINT do too, so service-manager stop and logout end it cleanly; `devcloud serve` is unchanged.
 - Keyboard focus really stays in view in the running app (RC13 F2): the window loop no longer pushes back the frame egui asked for every time another event arrives (every Tab now lands in about 30 ms instead of waiting for the next redraw), and focus-follow ignores the footer and header, so the first-run wizard starts at the top.
