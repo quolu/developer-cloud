@@ -37,8 +37,11 @@ impl Shared {
     fn send(&self, e: UserEvent) { if let Some(p) = &*self.proxy.lock().unwrap() { let _ = p.send_event(e); } }
     fn push(&self, n: Notice) { self.notices.lock().unwrap().push(n); self.send(UserEvent::Wake); }
     fn engine(&self) -> Option<Arc<Engine>> { self.engine.lock().unwrap().clone() }
-    fn set_engine(&self, e: Arc<Engine>) {
+    fn set_engine(self: &Arc<Self>, e: Arc<Engine>) {
         *self.engine.lock().unwrap() = Some(e.clone());
+        // `devcloud stop` reaches the engine as Shutdown; the app is only done when its window loop quits, the same way the tray's Quit does
+        let sh = self.clone();
+        e.set_shutdown_hook(Box::new(move || sh.send(UserEvent::Quit)));
         std::thread::spawn(move || { let _ = devcloud_runtime::run_cycles(&e); });
         self.send(UserEvent::Wake);
     }

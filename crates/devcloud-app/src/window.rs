@@ -42,6 +42,8 @@ pub fn run(backend: Arc<AppBackend>, show_on_start: bool) -> Result<(), String> 
     let el = EventLoop::<UserEvent>::with_user_event().build().map_err(|e| format!("event loop: {e}"))?;
     let proxy = el.create_proxy();
     backend.set_proxy(proxy.clone());
+    #[cfg(unix)]
+    { let p = proxy.clone(); quit_on_signals(move || { let _ = p.send_event(UserEvent::Quit); }); }
     let sb = softbuffer::Context::new(el.owned_display_handle()).map_err(|e| format!("softbuffer: {e}"))?;
     let ctx = egui::Context::default();
     let mut shell = Shell { ctx, sb, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), ui: UiState::new(), win: None, tray: None, backend, proxy, show_on_start, next_wake: Instant::now(), burst: 0, fonts: None };
@@ -90,6 +92,21 @@ impl Shell {
     }
 }
 
+/// SIGTERM / SIGINT (service manager stop, logout, Ctrl-C) call `on_signal` from a normal thread; the handler itself only writes one byte to a pipe
+/// (the one thing a handler may safely do). The app passes the Quit path, so a signal ends it like the tray's Quit.
+#[cfg(unix)]
+fn quit_on_signals(on_signal: impl Fn() + Send + 'static) {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+    extern "C" fn handler(_: libc::c_int) { let fd = WRITE_FD.load(Ordering::Relaxed); if fd >= 0 { unsafe { libc::write(fd, [1u8].as_ptr().cast(), 1); } } }
+    let mut fds = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 { return; }
+    WRITE_FD.store(fds[1], Ordering::Relaxed);
+    for s in [libc::SIGTERM, libc::SIGINT] { unsafe { libc::signal(s, handler as extern "C" fn(libc::c_int) as libc::sighandler_t); } }
+    let rfd = fds[0];
+    std::thread::spawn(move || { let mut b = [0u8; 1]; while unsafe { libc::read(rfd, b.as_mut_ptr().cast(), 1) } >= 0 { on_signal(); } });
+}
+
 /// What to do after a frame: (draw again right now, wake-up delay). A frame egui wants at once is drawn at once (a focus scroll takes two);
 /// only a long run of them is paced, because a spinner asks every frame.
 fn pace(delay: Duration, burst: &mut u8) -> (bool, Duration) {
@@ -100,6 +117,15 @@ fn pace(delay: Duration, burst: &mut u8) -> (bool, Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A SIGTERM reaches the Quit callback (the handler stays installed, so the test process is not killed).
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_runs_the_quit_callback() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        quit_on_signals(move || { let _ = tx.send(()); });
+        unsafe { libc::raise(libc::SIGTERM); }
+        rx.recv_timeout(Duration::from_secs(5)).expect("the signal arrives as a normal callback");
+    }
     /// RC13 F2: the real loop needs a display, so its pacing is a pure function; the deadline it returns is what about_to_wait now uses unchanged.
     #[test]
     fn frames_wanted_at_once_are_drawn_at_once_and_long_runs_are_paced() {
