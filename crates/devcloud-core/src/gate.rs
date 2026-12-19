@@ -1,4 +1,4 @@
-//! Port P1 contract (implemented per OS) plus a portable marker-file gate used by tests and as the base for adapters.
+//! Port P1 contract (implemented per OS) plus a portable marker-file gate used by tests and as the base for adapters. Contract: docs/architecture.md.
 use crate::Result;
 use std::path::{Path, PathBuf};
 

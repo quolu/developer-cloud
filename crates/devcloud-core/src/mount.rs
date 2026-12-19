@@ -132,9 +132,12 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
 }
 
 /// How long mount_smbfs may take to print its Password prompt (the SMB connect comes first), and to finish after the password.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct Run { ok: bool, output: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ early: bool }
 
 fn read_chunks<R: std::io::Read + Send + 'static>(mut r: R, out: bool, tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>) {

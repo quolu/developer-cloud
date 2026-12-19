@@ -23,6 +23,7 @@ This is the canonical contract of the workspace. Every crate talks to another on
 ### P1 on macOS: the loopback WebDAV listener
 
 - One in-process HTTP server on `127.0.0.1:<random port>`, mounted per evicted folder with `mount_webdav -S -o nobrowse,rdonly`; restore swaps with `renamex_np(RENAME_SWAP)`.
+- Secret path: the per-run secret is 32 random bytes from the OS. It is handed to `mount_webdav` (run with `-S`) as an HTTP Basic credential through a login-keychain internet-password entry for `127.0.0.1:<port>`, written over the stdin of `security -i` (never argv) and deleted at the next gate start and when the gate drops.
 - Boundary: the listener serves only the mounts this daemon made. A request must carry a per-run secret that is not visible to other users (not in the mount table, argv or the URL); anything else gets 401 and never starts a restore.
 - Paths: the request path is percent-decoded once, split into `<project>/<rel>`, and `rel` is accepted only if every component is a normal name (no `..`, no root, no prefix). The served file must resolve inside the staged folder of that project; otherwise 404 and no restore.
 

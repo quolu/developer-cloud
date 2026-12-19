@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// An empty folder is never a whole project: after a crash it is an unmounted stub whose archive is the only copy.
-fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|mut r| r.next().is_none()).unwrap_or(false) }
+/// Empty, or holding only the gate's marker file (an offline stub left by an older CLI): no user data either way.
+fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|r| r.flatten().all(|e| e.file_name() == crate::gate::STUB_MARKER)).unwrap_or(false) }
 
 /// Moves `from` to `to` without ever replacing something that is already there (AlreadyExists instead). Files go through a hard link (atomic, fails if `to` exists), folders through create_dir + rename.
 pub(crate) fn move_noreplace(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
@@ -98,7 +99,7 @@ pub struct Core {
     guard: RwLock<SafetyGuard>,
     hot: RwLock<Hot>,
     online: AtomicBool,
-    /// Full extracts running now (queued callers wait on the condvar): one SMB link shared by dozens of extracts made every one of them crawl (fox).
+    /// Full extracts running now (queued callers wait on the condvar): one SMB link shared by dozens of extracts made every one of them crawl).
     extracts: (Mutex<usize>, std::sync::Condvar),
     /// Per project: (restore attempts finished, last failure as (text, remote unreachable)). A caller that waited on the project lock while an attempt failed gets that failure instead of starting another full extract.
     hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,
@@ -241,6 +242,7 @@ impl Core {
                 // A real folder with files (the stub never mounted, or the user restored by hand): it holds the data. A stub over it would hide
                 // the files, and the next Restore would make the archive the live copy (RC8 D-RC8-2).
                 if dir.is_dir() && !dir_is_empty(&dir) { self.set_state(&r.name, State::Local)?; continue; }
+                let _ = fs::remove_file(dir.join(crate::gate::STUB_MARKER)); // a marker-only folder is no stub of this gate: the gate stub replaces it
                 self.gate.install_stub(&dir)?;
             }
         }
@@ -362,7 +364,7 @@ impl Core {
     pub fn hydrate(&self, project: &str) -> Result<bool> {
         let seen = self.hydrations.lock().unwrap().get(project).map_or(0, |h| h.0);
         let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
-        // An attempt finished while this caller waited: if it failed, this caller gets that failure. Every parked caller starting its own full extract kept a failing restore alive for ever (fox, RC13 live deploy).
+        // An attempt finished while this caller waited: if it failed, this caller gets that failure. Every parked caller starting its own full extract kept a failing restore alive for ever.
         if let Some((n, Some((msg, unreachable)))) = self.hydrations.lock().unwrap().get(project).cloned() {
             if n > seen { return Err(if unreachable { Error::RemoteUnreachable(msg) } else { Error::State(msg) }); }
         }

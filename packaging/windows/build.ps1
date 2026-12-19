@@ -11,5 +11,6 @@ New-Item -ItemType Directory -Force $d | Out-Null
 Copy-Item target\release\devcloud-app.exe "$d\DeveloperCloud.exe"
 Copy-Item target\release\devcloud.exe $d
 Copy-Item LICENSE $d
+Copy-Item packaging\notices\* $d
 Compress-Archive -Path $d -DestinationPath "$d.zip" -Force
 "built $d.zip"

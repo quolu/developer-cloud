@@ -1,14 +1,22 @@
 #!/bin/sh
 # Builds "Developer Cloud.app" (menu bar app, no Dock icon) and the headless CLI next to it.
-# usage: packaging/macos/build-app.sh [--sign "Developer ID Application: Name (TEAMID)"] [--out dist]
+# usage: packaging/macos/build-app.sh [--universal] [--sign <codesign identity or certificate SHA-1>] [--out dist]
+# --universal builds arm64 + x86_64 and joins them with lipo (the release does this). --sign signs with the hardened runtime (the release then notarizes).
 # Without --sign the bundle is ad-hoc signed: fine for your own machine, but macOS asks for network-volume access again after every rebuild.
 set -eu
-SIGN=-; OUT=dist
-while [ $# -gt 0 ]; do case "$1" in --sign) SIGN=$2; shift 2;; --out) OUT=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;; esac; done
+SIGN=-; OUT=dist; UNIVERSAL=0
+while [ $# -gt 0 ]; do case "$1" in --sign) SIGN=$2; shift 2;; --universal) UNIVERSAL=1; shift;; --out) OUT=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;; esac; done
 cd "$(dirname "$0")/../.."
-cargo build --release -p devcloud-app -p devcloud
+if [ "$UNIVERSAL" = 1 ]; then
+  BIN=target/universal; mkdir -p "$BIN"
+  for T in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --target $T -p devcloud-app -p devcloud; done
+  for B in devcloud-app devcloud; do lipo -create target/aarch64-apple-darwin/release/$B target/x86_64-apple-darwin/release/$B -output "$BIN/$B"; done
+else
+  cargo build --release -p devcloud-app -p devcloud; BIN=target/release
+fi
 APP="$OUT/Developer Cloud.app"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/devcloud-app "$APP/Contents/MacOS/devcloud-app"
+cp "$BIN/devcloud-app" "$APP/Contents/MacOS/devcloud-app"
+cp LICENSE packaging/notices/* "$APP/Contents/Resources/" # MIT licence + font licence texts and notices
 VERSION=$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//')
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -30,10 +38,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 ICONS=$(mktemp -d)/AppIcon.iconset; mkdir -p "$ICONS"
 for s in 16 32 128 256 512; do
-  target/release/devcloud-app --write-icon $s "$ICONS/icon_${s}x${s}.png"
-  target/release/devcloud-app --write-icon $((s*2)) "$ICONS/icon_${s}x${s}@2x.png"
+  "$BIN/devcloud-app" --write-icon $s "$ICONS/icon_${s}x${s}.png"
+  "$BIN/devcloud-app" --write-icon $((s*2)) "$ICONS/icon_${s}x${s}@2x.png"
 done
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"
 if [ "$SIGN" = "-" ]; then codesign --force --deep --sign - "$APP"; else codesign --force --options runtime --timestamp --sign "$SIGN" "$APP"; fi
 codesign --verify --strict "$APP" && echo "built $APP"
-cp target/release/devcloud "$OUT/devcloud"
+cp "$BIN/devcloud" "$OUT/devcloud"
+[ "$SIGN" = "-" ] || codesign --force --options runtime --timestamp --sign "$SIGN" "$OUT/devcloud"

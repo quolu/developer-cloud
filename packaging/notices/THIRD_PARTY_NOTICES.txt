@@ -1,0 +1,11 @@
+Third-party notices
+
+Developer Cloud itself is MIT licensed (LICENSE). Its window uses the egui library, which brings these fonts. Each font stays under its own licence, and the full text of each licence is in this folder.
+
+Font               Licence                                  Full text
+Ubuntu-Light       Ubuntu Font Licence 1.0                  UFL.txt
+NotoEmoji-Regular  SIL Open Font License 1.1                OFL.txt
+Hack-Regular       MIT and Bitstream Vera Licence           Hack-LICENSE.txt
+emoji-icon-font    MIT                                      emoji-icon-font-LICENSE.txt
+
+The Rust libraries linked into the program are licensed under MIT, Apache-2.0, BSD, ISC, Zlib or similar permissive terms (checked by scripts/check-licenses.py).
