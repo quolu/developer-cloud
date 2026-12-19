@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: ಮರುಸ್ಥಾಪನೆಯ ಸಮಯದಲ್ಲಿ ಬರೆದ ಫೈಲ್‌ಗಳನ್ನು {folder} ನಲ್ಲಿ ಇರಿಸಲಾಗಿದೆ",
+ "log.recovered_partial": "{project}: ಅಡ್ಡಿಯಾದ ಮರುಸ್ಥಾಪನೆಯ ಅಪೂರ್ಣ ಪ್ರತಿಯನ್ನು {folder} ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ. ಪ್ರಾಜೆಕ್ಟ್ ಫೋಲ್ಡರ್ ಪೂರ್ಣವಾಗಿದ್ದರೆ ಅದನ್ನು ಅಳಿಸಬಹುದು.",
  "common.selected": "ಆಯ್ಕೆಮಾಡಲಾಗಿದೆ",
  "log.config_updated": "ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ನವೀಕರಿಸಲಾಗಿದೆ.",
  "log.paused": "ನಿಷ್ಕ್ರಿಯ ಫೋಲ್ಡರ್‌ಗಳನ್ನು ಸರಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಲಾಗಿದೆ.",

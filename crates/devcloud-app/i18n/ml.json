@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: പുനഃസ്ഥാപിക്കുന്നതിനിടെ എഴുതിയ ഫയലുകൾ {folder} ൽ സൂക്ഷിച്ചു",
+ "log.recovered_partial": "{project}: തടസ്സപ്പെട്ട പുനഃസ്ഥാപനത്തിന്റെ അപൂർണ്ണമായ പകർപ്പ് {folder} ൽ സൂക്ഷിച്ചു. പ്രോജക്ട് ഫോൾഡർ പൂർണ്ണമാണെങ്കിൽ ഇത് ഇല്ലാതാക്കാം.",
  "common.selected": "തിരഞ്ഞെടുത്തു",
  "log.config_updated": "ക്രമീകരണങ്ങൾ അപ്ഡേറ്റ് ചെയ്തു.",
  "log.paused": "നിഷ്ക്രിയ ഫോൾഡറുകൾ മാറ്റുന്നത് താൽക്കാലികമായി നിർത്തി.",

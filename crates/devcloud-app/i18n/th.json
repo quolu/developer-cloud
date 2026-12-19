@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: ไฟล์ที่เขียนระหว่างการกู้คืนถูกเก็บไว้ใน {folder}",
+ "log.recovered_partial": "{project}: เก็บสำเนาที่ไม่สมบูรณ์จากการกู้คืนที่ถูกตัดกลางคันไว้ใน {folder} หากโฟลเดอร์โปรเจกต์ครบแล้ว คุณลบสำเนานี้ได้",
  "common.selected": "เลือกแล้ว",
  "log.config_updated": "อัปเดตการตั้งค่าแล้ว",
  "log.paused": "หยุดการย้ายโฟลเดอร์ที่ไม่ได้ใช้งานชั่วคราวแล้ว",

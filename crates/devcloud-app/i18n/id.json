@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: berkas yang ditulis selama pemulihan disimpan di {folder}",
+ "log.recovered_partial": "{project}: salinan parsial dari pemulihan yang terputus disimpan di {folder}. Jika folder proyek sudah lengkap, Anda boleh menghapusnya.",
  "common.selected": "dipilih",
  "log.config_updated": "Pengaturan telah diperbarui.",
  "log.paused": "Pemindahan folder yang menganggur dijeda.",

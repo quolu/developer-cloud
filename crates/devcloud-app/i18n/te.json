@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: పునరుద్ధరణ సమయంలో రాసిన ఫైళ్లు {folder}లో ఉంచబడ్డాయి",
+ "log.recovered_partial": "{project}: ఆగిపోయిన రీస్టోర్ యొక్క అసంపూర్ణ కాపీ {folder} లో ఉంచబడింది. ప్రాజెక్ట్ ఫోల్డర్ పూర్తిగా ఉంటే దీన్ని తొలగించవచ్చు.",
  "common.selected": "ఎంచుకున్నారు",
  "log.config_updated": "సెట్టింగ్‌లు అప్‌డేట్ చేయబడ్డాయి.",
  "log.paused": "నిష్క్రియ ఫోల్డర్ల తరలింపు నిలిపివేయబడింది.",

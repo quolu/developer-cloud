@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: filer skrevet under gendannelsen blev gemt i {folder}",
+ "log.recovered_partial": "{project}: en ufuldstændig kopi fra en afbrudt gendannelse blev gemt i {folder}. Hvis projektmappen er komplet, kan du slette den.",
  "common.selected": "valgt",
  "log.config_updated": "Indstillingerne er opdateret.",
  "log.paused": "Flytning af inaktive mapper er sat på pause.",

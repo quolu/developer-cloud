@@ -202,6 +202,7 @@ fn log_parts(e: &LogEntry) -> (String, String) {
     let what = match &e.event {
         Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
         Event::Error { project, message, code } if code == "recovered" => tf("log.recovered", &[("project", project), ("folder", message)]),
+        Event::Error { project, message, code } if code == "recovered_partial" => tf("log.recovered_partial", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
         Event::ConfigUpdated | Event::StatsUpdated => t("log.config_updated"),
         Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
@@ -351,7 +352,7 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)));
                 // keyboard step change that left no focus (the old button went away or is disabled here): continue at Next
                 if st.focus_pending && wizard_ready(st) && (back_clicked || ui.memory(|m| m.focused()).is_none()) { r.request_focus(); st.focus_pending = false; }
-                if r.clicked() { st.focus_pending = true; st.wiz.step += 1; }
+                if r.clicked() { st.focus_pending = true; st.wiz.step += 1; ui.memory_mut(|m| m.surrender_focus(r.id)); } // the next frame sees "no focus" at once and hands it to the step's first control, instead of waiting for egui to drop a disabled Next (RC12 O4)
             } else {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting));
                 if st.focus_pending && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }

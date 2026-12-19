@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: ਬਹਾਲੀ ਦੌਰਾਨ ਲਿਖੀਆਂ ਫ਼ਾਈਲਾਂ {folder} ਵਿੱਚ ਰੱਖੀਆਂ ਗਈਆਂ",
+ "log.recovered_partial": "{project}: ਰੁਕੀ ਹੋਈ ਰੀਸਟੋਰ ਦੀ ਅਧੂਰੀ ਕਾਪੀ {folder} ਵਿੱਚ ਰੱਖੀ ਗਈ ਹੈ। ਜੇ ਪ੍ਰੋਜੈਕਟ ਫੋਲਡਰ ਪੂਰਾ ਹੈ, ਤਾਂ ਤੁਸੀਂ ਇਸਨੂੰ ਮਿਟਾ ਸਕਦੇ ਹੋ।",
  "common.selected": "ਚੁਣਿਆ ਗਿਆ",
  "log.config_updated": "ਸੈਟਿੰਗਾਂ ਅੱਪਡੇਟ ਕੀਤੀਆਂ ਗਈਆਂ।",
  "log.paused": "ਨਿਸ਼ਕਿਰਿਆ ਫੋਲਡਰ ਭੇਜਣਾ ਰੋਕਿਆ ਗਿਆ।",

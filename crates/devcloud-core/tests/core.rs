@@ -331,6 +331,34 @@ fn write_between_unmount_and_swap_is_kept_and_row_ends_local() {
     assert!(!e.core.cfg.staging_dir().join("p1.tmp").exists());
 }
 
+/// RC12 O1: a write that lands in the gap of a restore is salvaged into the project; the mirror record must not claim it is archived, so the next mirror rewrites the archive and an evict + restore keeps the file.
+#[test]
+fn salvaged_gap_write_is_archived_before_the_next_evict_deletes_the_body() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::new(e.core.cfg.clone(), Arc::new(SwapGate { write: &["gap.txt"] })).unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/gap.txt")).unwrap(), "user");
+    assert!(c.mirror_if_dirty("p1").unwrap(), "the folder has a file the archive lacks: the archive must be rewritten");
+    assert!(c.evict_at("p1", u64::MAX / 2).unwrap());
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/gap.txt")).unwrap(), "user", "the gap write survived evict + restore");
+}
+
+/// RC12 O1: even with a stale record, evict never deletes a body that differs from what the archive was written from.
+#[test]
+fn evict_keeps_a_body_that_changed_after_the_mirror() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.mirror_if_dirty("p1").unwrap());
+    fs::write(e.root.join("p1/late.txt"), "late").unwrap();
+    // a mirror that was current before the write, then an evict of the changed folder: it re-mirrors, so the file is in the archive
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    assert!(e.core.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(e.root.join("p1/late.txt")).unwrap(), "late");
+}
+
 /// RC11 N1: a writer that still holds the old stub dir keeps creating files after the swap; none that succeeded may be lost.
 #[test]
 fn writes_into_the_old_stub_dir_after_the_swap_are_all_kept() {

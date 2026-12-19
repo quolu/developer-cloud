@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: palautuksen aikana kirjoitetut tiedostot säilytettiin kansiossa {folder}",
+ "log.recovered_partial": "{project}: keskeytyneen palautuksen osittainen kopio säilytettiin kansiossa {folder}. Jos projektikansio on täydellinen, voit poistaa sen.",
  "common.selected": "valittu",
  "log.config_updated": "Asetukset päivitettiin.",
  "log.paused": "Joutokansioiden siirto keskeytettiin.",

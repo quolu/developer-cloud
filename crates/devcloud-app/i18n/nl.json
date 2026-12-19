@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: tijdens het herstellen geschreven bestanden zijn bewaard in {folder}",
+ "log.recovered_partial": "{project}: een gedeeltelijke kopie van een afgebroken herstel is bewaard in {folder}. Als de projectmap compleet is, kunt u die verwijderen.",
  "common.selected": "geselecteerd",
  "log.config_updated": "De instellingen zijn bijgewerkt.",
  "log.paused": "Het verplaatsen van inactieve mappen is gepauzeerd.",

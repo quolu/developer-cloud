@@ -15,6 +15,29 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// An empty folder is never a whole project: after a crash it is an unmounted stub whose archive is the only copy.
 fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|mut r| r.next().is_none()).unwrap_or(false) }
 
+/// Moves `from` to `to` without ever replacing something that is already there (AlreadyExists instead). Files go through a hard link (atomic, fails if `to` exists), folders through create_dir + rename.
+pub(crate) fn move_noreplace(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if fs::symlink_metadata(from)?.is_dir() {
+        #[cfg(unix)]
+        { fs::create_dir(to)?; if let Err(e) = fs::rename(from, to) { let _ = fs::remove_dir(to); return Err(e); } return Ok(()); }
+        #[cfg(not(unix))]
+        { if to.symlink_metadata().is_ok() { return Err(std::io::ErrorKind::AlreadyExists.into()); } return fs::rename(from, to); }
+    }
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
+/// `dir/name`, or `dir/name (2)`, `(3)`... when that name is taken, so a second file of the same name never replaces the first.
+fn place_unique(from: &std::path::Path, dir: &std::path::Path, name: &std::ffi::OsStr) -> std::io::Result<()> {
+    let p = std::path::Path::new(name);
+    let (stem, ext) = (p.file_stem().unwrap_or(name).to_string_lossy().into_owned(), p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
+    for n in 1u32.. {
+        let to = if n == 1 { dir.join(name) } else { dir.join(format!("{stem} ({n}){ext}")) };
+        match move_noreplace(from, &to) { Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue, r => return r }
+    }
+    unreachable!()
+}
+
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
 
 /// Settings that change while the daemon runs (Settings > Save). Everything else in `cfg` needs a restart (see control::Engine::save_config).
@@ -289,6 +312,15 @@ impl Core {
             return Err(e);
         }
         self.set_state(project, State::Evicted)?;
+        // Last check before anything is deleted: the body must still be exactly what the archive was written from; otherwise keep it (RC12 O1).
+        if archive::fingerprint(&aside).map(|f| f.0).ok().as_deref() != Some(self.row(project)?.fingerprint.as_str()) {
+            let rec = self.cfg.staging_dir().join("recovered");
+            fs::create_dir_all(&rec)?;
+            let to = rec.join(format!("{project}-{}-evict", now()));
+            move_noreplace(&aside, &to)?;
+            self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered".into() });
+            return Ok(true);
+        }
         fs::remove_dir_all(&aside)?;
         Ok(true)
     }
@@ -310,12 +342,14 @@ impl Core {
         self.remote_up()?;
         self.set_state(project, State::Hydrating)?;
         let staged = staged_path(&self.cfg.staging_dir(), project);
-        let res = (|| -> Result<Meta> {
+        let res = (|| -> Result<(Meta, String)> {
             fs::create_dir_all(self.cfg.staging_dir())?;
             self.keep_leftover(project, &staged)?; // never remove_dir_all here: a leftover old stub dir may hold a write made during an earlier restore (RC11 N1)
             let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
+            // The mirror record must describe the ARCHIVE: fingerprint the extracted tree before the swap, never the live folder afterwards (RC12 O1)
+            let fp = archive::fingerprint(&staged)?.0;
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
-            Ok(m)
+            Ok((m, fp))
         })();
         // The swap is the commit point: once it happened the folder holds the data, whatever is left at `staged` is the old stub dir.
         if res.is_ok() { self.salvage_old_stub(project, &dir, &staged); }
@@ -326,9 +360,9 @@ impl Core {
         // The folder holds the data now: record that BEFORE settle(), which may block or be cut off (recover() then keeps the data).
         self.set_state(project, State::Local)?;
         self.gate.settle(&dir)?;
-        let fp = archive::fingerprint(&dir)?.0;
+        let (m, fp) = m;
         let d = self.db();
-        d.set_mirror(project, &fp, &m.sha256)?;
+        d.set_mirror(project, &fp, &m.sha256)?; // any file the live folder has beyond the extract makes the next mirror rewrite the archive
         d.touch(project, now())?;
         Ok(true)
     }
@@ -351,10 +385,13 @@ impl Core {
         }
         let mut moved_any = false;
         for e in entries {
-            let to = dir.join(e.file_name());
-            let moved = if to.symlink_metadata().is_err() { fs::rename(e.path(), &to).map(|_| ()) } else {
-                let rec = recovered.get_or_insert_with(|| self.cfg.staging_dir().join("recovered").join(format!("{project}-{}", now()))).clone();
-                fs::create_dir_all(&rec).and_then(|_| fs::rename(e.path(), rec.join(e.file_name())))
+            // never replace: a user file may appear at `to` at any moment, and two gap writes of one name may come in different passes (RC12 O2)
+            let moved = match move_noreplace(&e.path(), &dir.join(e.file_name())) {
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let rec = recovered.get_or_insert_with(|| self.cfg.staging_dir().join("recovered").join(format!("{project}-{}", now()))).clone();
+                    fs::create_dir_all(&rec).and_then(|_| place_unique(&e.path(), &rec, &e.file_name()))
+                }
+                r => r,
             };
             match moved { Ok(()) => moved_any = true, Err(err) => self.events.emit(Event::Error { project: project.into(), message: format!("could not keep {} written during the restore: {err}", e.path().display()), code: "io".into() }) }
         }
@@ -371,8 +408,9 @@ impl Core {
         fs::create_dir_all(&rec)?;
         let mut to = rec.join(format!("{project}-{}-leftover", now()));
         let mut n = 1; while to.symlink_metadata().is_ok() { to = rec.join(format!("{project}-{}-leftover-{n}", now())); n += 1; }
-        fs::rename(staged, &to)?;
-        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered".into() });
+        move_noreplace(staged, &to)?;
+        // a cut-off restore copy, not user writes: its own code so the Logs line says so (RC12 O3)
+        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered_partial".into() });
         Ok(())
     }
 
@@ -388,5 +426,34 @@ impl Core {
             if let Err(e) = self.evict_if_eligible(&r.name) { errs.push((r.name, e)); }
         }
         Ok(errs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// RC12 O2: two same-name files from different passes both survive; nothing is replaced.
+    #[test]
+    fn same_name_files_get_unique_names_and_never_replace() {
+        let t = tempfile::tempdir().unwrap();
+        let (rec, src) = (t.path().join("rec"), t.path().join("src"));
+        fs::create_dir_all(&rec).unwrap(); fs::create_dir_all(&src).unwrap();
+        for (i, body) in ["one", "two", "three"].iter().enumerate() {
+            let p = src.join(format!("in{i}")); fs::write(&p, body).unwrap();
+            place_unique(&p, &rec, std::ffi::OsStr::new("README.md")).unwrap();
+        }
+        let mut got: Vec<_> = fs::read_dir(&rec).unwrap().map(|e| fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+        got.sort();
+        assert_eq!(got, ["one", "three", "two"]);
+        assert!(rec.join("README (2).md").exists());
+        let (a, b) = (src.join("a"), src.join("b"));
+        fs::write(&a, "x").unwrap(); fs::write(&b, "y").unwrap();
+        assert_eq!(move_noreplace(&a, &b).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&b).unwrap(), "y");
+        assert!(a.exists(), "a refused move leaves the source");
+        let (d1, d2) = (src.join("d1"), src.join("d2"));
+        fs::create_dir(&d1).unwrap(); fs::create_dir(&d2).unwrap(); fs::write(d2.join("k"), "k").unwrap();
+        assert!(move_noreplace(&d1, &d2).is_err());
+        assert!(d2.join("k").exists());
     }
 }

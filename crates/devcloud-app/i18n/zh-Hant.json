@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}：還原期間寫入的檔案已保留在 {folder}",
+ "log.recovered_partial": "{project}: 中斷的還原留下的不完整副本保存在 {folder}。如果專案資料夾完整，可以刪除它。",
  "common.selected": "已選取",
  "log.config_updated": "設定已更新。",
  "log.paused": "已暫停移動閒置資料夾。",

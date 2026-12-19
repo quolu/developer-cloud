@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: a visszaállítás közben írt fájlokat a(z) {folder} mappában őriztük meg",
+ "log.recovered_partial": "{project}: egy megszakadt visszaállítás hiányos másolata a(z) {folder} mappában maradt. Ha a projektmappa teljes, törölheti.",
  "common.selected": "kiválasztva",
  "log.config_updated": "A beállítások frissültek.",
  "log.paused": "A tétlen mappák áthelyezése szünetel.",

@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: પુનઃસ્થાપના દરમિયાન લખાયેલી ફાઇલો {folder} માં રાખવામાં આવી",
+ "log.recovered_partial": "{project}: અટકી ગયેલા રિસ્ટોરની અધૂરી નકલ {folder} માં રાખી છે. પ્રોજેક્ટ ફોલ્ડર પૂર્ણ હોય તો તમે તેને કાઢી શકો છો.",
  "common.selected": "પસંદ કર્યું",
  "log.config_updated": "સેટિંગ્સ અપડેટ થઈ.",
  "log.paused": "નિષ્ક્રિય ફોલ્ડર ખસેડવાનું થોભાવ્યું.",

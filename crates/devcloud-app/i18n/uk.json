@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: файли, записані під час відновлення, збережено в {folder}",
+ "log.recovered_partial": "{project}: неповна копія перерваного відновлення збережена в {folder}. Якщо тека проєкту повна, її можна видалити.",
  "common.selected": "вибрано",
  "log.config_updated": "Налаштування оновлено.",
  "log.paused": "Перенесення неактивних папок призупинено.",

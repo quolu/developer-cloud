@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: τα αρχεία που γράφτηκαν κατά την επαναφορά διατηρήθηκαν στο {folder}",
+ "log.recovered_partial": "{project}: ένα μερικό αντίγραφο από διακοπείσα επαναφορά φυλάχθηκε στο {folder}. Αν ο φάκελος του έργου είναι πλήρης, μπορείτε να το διαγράψετε.",
  "common.selected": "επιλέχθηκε",
  "log.config_updated": "Η ρύθμιση ενημερώθηκε.",
  "log.paused": "Η μετακίνηση των αδρανών φακέλων τέθηκε σε παύση.",

@@ -77,6 +77,7 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 - macOS: the real caller is hidden behind `webdavfs_agent`, so there is no per-process scanner filter there; `nobrowse` keeps Spotlight/Finder away.
 - Windows: handles opened with `FILE_SHARE_DELETE` are not seen by the in-use probe.
 - Known limitations in upstream libraries: on Linux, disabled buttons are still reported as enabled to screen readers (`accesskit_atspi_common` 0.18.1 drops the "enabled" state only for read-only text fields); on Linux text fields expose no AT-SPI EditableText, so a set-value request (voice control) works only on number fields; on macOS the tray icon has no accessible name (`tray-icon` 0.28 has no API for it; the tooltip is set).
+- After a restore, anything written while it ran is kept: in the project, or in `<state folder's staging>/recovered/` when the name was taken. A `...-leftover` folder there is only a cut-off restore copy (delete it when the project folder is complete); other folders hold your files.
 - Clean-room implementation under the MIT license; other projects (e.g. nextcloud/desktop cfapi) were read for behavior only.
 
 License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).

@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: पुनर्संचयादरम्यान लिहिलेल्या फाइल्स {folder} मध्ये ठेवल्या",
+ "log.recovered_partial": "{project}: खंडित झालेल्या रिस्टोअरची अपूर्ण प्रत {folder} मध्ये ठेवली आहे. प्रोजेक्ट फोल्डर पूर्ण असेल तर ती हटवू शकता.",
  "common.selected": "निवडले",
  "log.config_updated": "सेटिंग्ज अद्ययावत केल्या.",
  "log.paused": "निष्क्रिय फोल्डर हलवणे थांबवले.",

@@ -135,6 +135,7 @@
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: els fitxers escrits durant la restauració s'han conservat a {folder}",
+ "log.recovered_partial": "{project}: s'ha conservat a {folder} una còpia parcial d'una restauració interrompuda. Si la carpeta del projecte és completa, podeu esborrar-la.",
  "common.selected": "seleccionat",
  "log.config_updated": "S'ha actualitzat la configuració.",
  "log.paused": "S'ha posat en pausa el trasllat de carpetes inactives.",
