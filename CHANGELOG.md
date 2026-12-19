@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- macOS: the SMB password is now written only after `mount_smbfs` has printed its Password prompt (a fixed 1 s wait lost it when the connect was slower, and the test hung for ever); the prompt wait (30 s) and the whole mount (60 s) are bounded and end with "the server did not answer in time".
 - macOS: when `mount_smbfs` cannot reach the share before asking for the password, the connection test shows its own message and names both causes (wrong address / NAS off, or the Local Network permission under System Settings > Privacy & Security) instead of "Broken pipe"; testing again after allowing it works without restarting the app.
 - `devcloud status` and the tray no longer read the share: archive sizes are stored in the state DB when a project is mirrored or restored (older rows are filled by the daemon cycle, 8 per minute), the size cache and its wipe on every state change are gone. The CLI gives up with a clear message when the daemon does not answer within 60 s. At most 3 folders restore (extract) at once; the others queue.
 - macOS: the first mount after the wizard no longer stops on a Keychain dialog: the app reads its own saved password in-process; the security tool is only the fallback when no reader is registered.

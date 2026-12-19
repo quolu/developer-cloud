@@ -112,7 +112,6 @@ fn keychain_tool_password(user: &str, host: &str) -> Option<Vec<u8>> {
 /// (`script`), so no plaintext file or argv ever holds the password. Needs the unlocked GUI-session Keychain (run as a LaunchAgent).
 #[cfg(target_os = "macos")]
 fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
-    use std::{io::Write, process::Stdio};
     let unc = url.replacen("smb:", "", 1);
     let (user, host) = unc.trim_start_matches('/').split_once('@').and_then(|(u, r)| Some((u, r.split('/').next()?))).ok_or_else(|| Error::Invalid(crate::Problem::ShareUrlInvalid))?;
     // The desktop app registers an in-process reader of its own secret-store item (its ACL trusts the app, so no dialog). The `security` tool is not on that ACL:
@@ -126,14 +125,54 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
         let o = Command::new("mount_smbfs").args(["-N", "-o", "nobrowse"]).arg(&unc).arg(mp).output()?;
         return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&String::from_utf8_lossy(&o.stderr), false, "")) };
     };
-    let mut c = Command::new("script").args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut i = c.stdin.take().unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(1)); // wait for the Password prompt; shortcut: fixed delay, upgrade to reading the pty if flaky
-    // A closed pipe means mount_smbfs already exited without asking for a password (it could not connect, e.g. while the Local Network prompt is pending): its own output tells why.
-    let gone = i.write_all(&pw).and_then(|_| i.write_all(b"\n")).err().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe); // keep stdin open until it exits, else script sends EOF and eats the line
-    let o = c.wait_with_output()?;
-    if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), gone, &String::from_utf8_lossy(&pw))) }
+    let mut c = Command::new("script");
+    c.args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp);
+    let r = run_with_password(c, &pw, PROMPT_WAIT, RUN_LIMIT)?;
+    if r.ok && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&r.output, r.early, &String::from_utf8_lossy(&pw))) }
+}
+
+/// How long mount_smbfs may take to print its Password prompt (the SMB connect comes first), and to finish after the password.
+const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct Run { ok: bool, output: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ early: bool }
+
+fn read_chunks<R: std::io::Read + Send + 'static>(mut r: R, out: bool, tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>) {
+    std::thread::spawn(move || { let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 || tx.send((out, b[..n].to_vec())).is_err() { break; } } });
+}
+
+/// Runs `c` and writes the password line only once its output shows "Password for": the tty input is flushed when the prompt starts, so an earlier line is lost (z10).
+/// The prompt wait and the whole run are bounded; on a timeout the child is killed (its pty closes, which ends mount_smbfs) and the error says the server did not answer in time.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn run_with_password(mut c: Command, pw: &[u8], prompt_wait: std::time::Duration, limit: std::time::Duration) -> Result<Run> {
+    use std::{io::Write, process::Stdio, sync::mpsc::{self, RecvTimeoutError}, time::Instant};
+    let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (tx, rx) = mpsc::channel();
+    read_chunks(ch.stdout.take().unwrap(), true, tx.clone());
+    read_chunks(ch.stderr.take().unwrap(), false, tx);
+    let mut stdin = ch.stdin.take(); // kept open until the child ends, else script sends EOF and eats the line
+    let (start, mut text, mut sent, mut gone) = (Instant::now(), [String::new(), String::new()], false, false);
+    let timed_out = loop {
+        let Some(left) = (if sent { limit } else { prompt_wait.min(limit) }).checked_sub(start.elapsed()) else { break true };
+        match rx.recv_timeout(left) {
+            Ok((out, b)) => {
+                text[usize::from(!out)].push_str(&String::from_utf8_lossy(&b));
+                if !sent && text[0].to_ascii_lowercase().contains("password for") {
+                    sent = true;
+                    if let Some(i) = stdin.as_mut() { gone = i.write_all(pw).and_then(|_| i.write_all(b"\n")).and_then(|_| i.flush()).is_err(); }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => break true,
+            Err(RecvTimeoutError::Disconnected) => break false,
+        }
+    };
+    if timed_out {
+        let _ = ch.kill();
+        let _ = ch.wait();
+        return Err(Error::RemoteUnreachable("the server did not answer in time".into()));
+    }
+    let st = ch.wait()?;
+    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !sent || gone })
 }
 
 /// Why a mount_smbfs run failed. While the app's Local Network permission is pending or denied macOS answers LAN sockets with "No route to host" / "Operation not permitted" and the child
@@ -150,6 +189,46 @@ fn smb_failure(output: &str, pipe_closed: bool, secret: &str) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    fn sh(script: &str) -> Command { let mut c = Command::new("sh"); c.args(["-c", script]); c }
+    const SEC: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// z10: the password goes in after the prompt, however late it comes (here after 2 s).
+    #[cfg(unix)]
+    #[test]
+    fn password_is_written_only_after_the_prompt() {
+        let r = run_with_password(sh("sleep 2; printf 'Password for nas: '; IFS= read -r p; [ \"$p\" = secret123 ] && echo mounted"), b"secret123", SEC * 10, SEC * 20).unwrap();
+        assert!(r.ok && !r.early && r.output.contains("mounted"), "{}", r.output);
+    }
+
+    /// z10: a child that never prompts is killed within the bound, with a detail (never empty).
+    #[cfg(unix)]
+    #[test]
+    fn no_prompt_is_bounded_and_says_the_server_did_not_answer() {
+        let t = std::time::Instant::now();
+        let e = run_with_password(sh("exec sleep 30"), b"x", SEC, SEC * 5).err().unwrap();
+        assert!(t.elapsed() < SEC * 4, "{:?}", t.elapsed());
+        assert_eq!((e.code(), e.detail().as_str()), ("remote_unreachable", "the server did not answer in time"));
+    }
+
+    /// z10: a prompt that is answered but a run that never ends is bounded too.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_never_ends_after_the_password_is_bounded() {
+        let e = run_with_password(sh("printf 'Password for nas: '; IFS= read -r p; exec sleep 30"), b"x", SEC, SEC * 2).err().unwrap();
+        assert_eq!(e.detail(), "the server did not answer in time");
+    }
+
+    /// z10 + z9: a child that exits before any prompt is the local_network sign with its own text.
+    #[cfg(unix)]
+    #[test]
+    fn exit_before_the_prompt_is_local_network_with_its_text() {
+        let r = run_with_password(sh("echo 'mount_smbfs: server connection failed: No route to host'; exit 1"), b"secret123", SEC * 10, SEC * 20).unwrap();
+        assert!(!r.ok && r.early);
+        let e = smb_failure(&r.output, r.early, "secret123");
+        assert_eq!((e.code(), e.detail().as_str()), ("local_network", "mount_smbfs: server connection failed: No route to host"));
+    }
+
     #[test]
     fn local_network_signs_name_the_permission_and_other_failures_keep_their_text() {
         for (out, closed) in [("", true), ("mount_smbfs: server connection failed: No route to host", false), ("Operation not permitted", false)] {
