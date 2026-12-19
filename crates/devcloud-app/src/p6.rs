@@ -142,9 +142,9 @@ mod tests {
     /// fox (RC13 live deploy): deleting one user's saved password must not remove another user's credential for the same server.
     #[test]
     fn credential_is_deleted_only_for_its_own_user() {
-        assert!(same_user("devcloud-svc", "devcloud-svc") && same_user("Kim", "kim"));
+        assert!(same_user("alice", "alice") && same_user("Kim", "kim"));
         assert!(same_user("NAS\\kim", "kim") && same_user("kim", "NAS\\Kim"));
-        assert!(!same_user("devcloud-svc", "devcloud-audit"));
+        assert!(!same_user("alice", "bob"));
         assert!(!same_user("A\\kim", "B\\kim"), "two different domains are two users");
         assert!(!same_user("", "kim"));
     }
