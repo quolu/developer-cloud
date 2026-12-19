@@ -1,6 +1,8 @@
 # Changelog
 
 ## 2.0.0
+- macOS: the first mount after the wizard no longer stops on a Keychain dialog: the app reads its own saved password in-process; the security tool is only the fallback when no reader is registered.
+- Project names that differ only in case (Kikoeru / kikoeru) no longer share one archive on a case-insensitive share: the second gets its own file name, and a meta that names another project is never taken as this project's.
 - Linux: mounting a password-protected share answers the prompts gio actually prints (it asks only Domain and Password when the URL names the user), so the password no longer lands in the domain prompt.
 - An open window no longer redraws while nothing changes (macOS idled at 9.4 % of a core): the idle wake-up is 10 s instead of 500 ms, and the engine status reaches the window only when it changed. `DEVCLOUD_TRACE=1` prints one line per frame.
 - Windows: "delete saved password" removes the server's Credential Manager entry only when it belongs to that user.

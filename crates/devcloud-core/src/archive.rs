@@ -16,8 +16,18 @@ pub struct Meta {
     pub fingerprint: String,
 }
 
-pub fn archive_path(remote: &Path, project: &str) -> PathBuf { remote.join(format!("{project}.tar.zst")) }
-pub fn meta_path(remote: &Path, project: &str) -> PathBuf { remote.join(format!("{project}.meta.json")) }
+/// The file-name stem of a project's archive on the remote. It is the project name, except when another project already owns that name case-insensitively
+/// (the share, an APFS or NTFS volume treats `Kikoeru` and `kikoeru` as one file): then `<name>~<8 hex of SHA-256(name)>`, stable and unique per exact name.
+/// Existing archives keep their name (the owner of a plain name is whoever its meta says). RC13 live deploy: both names shared one slot and the empty one overwrote the 6.7 GB one.
+/// shortcut: ownership is read from the meta file, so an archive whose meta is missing (crash between the two renames) is not seen; the next mirror of its owner repairs it.
+fn slot(remote: &Path, project: &str) -> String {
+    match fs::read(remote.join(format!("{project}.meta.json"))).ok().and_then(|b| serde_json::from_slice::<Meta>(&b).ok()) {
+        Some(m) if m.project != project => format!("{project}~{}", hex::encode(&Sha256::digest(project.as_bytes())[..4])),
+        _ => project.to_string(),
+    }
+}
+pub fn archive_path(remote: &Path, project: &str) -> PathBuf { remote.join(format!("{}.tar.zst", slot(remote, project))) }
+pub fn meta_path(remote: &Path, project: &str) -> PathBuf { remote.join(format!("{}.meta.json", slot(remote, project))) }
 fn tmp_of(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned(); s.push(".tmp"); s.into() }
 
 struct HashWriter<W> { inner: W, h: Sha256, n: u64 }
@@ -111,7 +121,8 @@ pub fn fingerprint(dir: &Path) -> Result<(String, u64, u64)> {
 
 pub fn read_meta(remote: &Path, project: &str) -> Result<Option<Meta>> {
     match fs::read(meta_path(remote, project)) {
-        Ok(b) => Ok(Some(serde_json::from_slice(&b)?)),
+        // another project's meta is never this project's (a case-insensitive remote answers for both names)
+        Ok(b) => Ok(Some(serde_json::from_slice::<Meta>(&b)?).filter(|m| m.project == project)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
