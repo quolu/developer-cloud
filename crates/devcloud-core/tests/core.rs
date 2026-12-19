@@ -594,3 +594,34 @@ fn callers_parked_during_a_failed_restore_get_its_failure_not_a_new_extract() {
     assert!(c.hydrate("p1").is_err());
     assert_eq!(g.attempts.load(Ordering::SeqCst), 2, "a fresh access retries");
 }
+
+/// RC13 live deploy: a case-insensitive remote (QNAP SMB, APFS, NTFS) answers `Kikoeru.*` for `kikoeru.*`. A Linux directory cannot fold names, so the share's answer is
+/// put into the file the lower-case name opens: `kikoeru.meta.json` holds Kikoeru's meta, `kikoeru.tar.zst` Kikoeru's archive. The empty "kikoeru" must go to its own slot.
+#[test]
+fn case_only_colliding_project_names_keep_separate_archives() {
+    use devcloud_core::archive;
+    let e = env(&[]);
+    make_project(&e.root, "Kikoeru");
+    archive::write_archive(&e.root.join("Kikoeru"), &e.remote, "Kikoeru", 3, &|| Ok(true)).unwrap().unwrap();
+    for ext in ["meta.json", "tar.zst"] { fs::copy(e.remote.join(format!("Kikoeru.{ext}")), e.remote.join(format!("kikoeru.{ext}"))).unwrap(); } // what the share answers for the lower-case name
+    let (big_meta, big_tar) = (fs::read(e.remote.join("kikoeru.meta.json")).unwrap(), fs::read(e.remote.join("kikoeru.tar.zst")).unwrap());
+    assert!(archive::read_meta(&e.remote, "kikoeru").unwrap().is_none(), "Kikoeru's meta is not kikoeru's");
+    let small = e.root.join("kikoeru");
+    fs::create_dir_all(&small).unwrap();
+    let m = archive::write_archive(&small, &e.remote, "kikoeru", 3, &|| Ok(true)).unwrap().unwrap();
+    assert_eq!(fs::read(e.remote.join("kikoeru.meta.json")).unwrap(), big_meta, "the slot of the other name is never written");
+    assert_eq!(fs::read(e.remote.join("kikoeru.tar.zst")).unwrap(), big_tar);
+    assert_eq!(archive::read_meta(&e.remote, "kikoeru").unwrap().unwrap().sha256, m.sha256, "found again at its own slot");
+    assert!(archive::extract_verified(&e.remote, "kikoeru", &e.root.join("x")).is_ok() && fs::read_dir(e.root.join("x")).unwrap().next().is_none(), "restores its own (empty) tree");
+    assert_eq!(archive::read_meta(&e.remote, "Kikoeru").unwrap().unwrap().project, "Kikoeru");
+}
+
+/// A meta that names another project is never returned for this project.
+#[test]
+fn read_meta_rejects_another_projects_meta() {
+    let e = env(&[]);
+    make_project(&e.root, "Kikoeru");
+    devcloud_core::archive::write_archive(&e.root.join("Kikoeru"), &e.remote, "Kikoeru", 3, &|| Ok(true)).unwrap().unwrap();
+    fs::copy(e.remote.join("Kikoeru.meta.json"), e.remote.join("other.meta.json")).unwrap();
+    assert!(devcloud_core::archive::read_meta(&e.remote, "other").unwrap().is_none());
+}
