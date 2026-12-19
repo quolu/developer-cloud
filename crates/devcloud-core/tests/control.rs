@@ -146,7 +146,11 @@ fn ipc_roundtrip_events_logs_and_shutdown() {
     let logs = c.call(&Request::GetLogs).unwrap().data.unwrap();
     assert!(logs.as_array().unwrap().iter().any(|l| l.as_str().unwrap().contains("p1")));
     assert!(!e.eng.wait_shutdown(Duration::from_millis(10)));
+    let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let h = hits.clone();
+    e.eng.set_shutdown_hook(Box::new(move || { h.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }));
     assert!(c.call(&Request::Shutdown).unwrap().ok);
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1, "Shutdown runs the hook (the desktop app quits through it)");
     assert!(e.eng.wait_shutdown(Duration::from_millis(10)));
 }
 

@@ -75,10 +75,13 @@ pub struct Engine {
     config_path: PathBuf,
     autostart: Mutex<Option<AutostartFn>>,
     shutdown: (Mutex<bool>, Condvar),
+    /// Runs once, at the first Shutdown request: the desktop app uses it to quit its window loop (`devcloud stop` must end the app, not only the engine).
+    on_shutdown: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Engine {
-    pub fn new(core: Arc<Core>, config_path: PathBuf) -> Arc<Self> { Arc::new(Self { core, config_path, autostart: Mutex::new(None), shutdown: (Mutex::new(false), Condvar::new()) }) }
+    pub fn new(core: Arc<Core>, config_path: PathBuf) -> Arc<Self> { Arc::new(Self { core, config_path, autostart: Mutex::new(None), shutdown: (Mutex::new(false), Condvar::new()), on_shutdown: Mutex::new(None) }) }
+    pub fn set_shutdown_hook(&self, f: Box<dyn FnOnce() + Send>) { *self.on_shutdown.lock().unwrap() = Some(f); }
     pub fn set_autostart_hook(&self, f: AutostartFn) { *self.autostart.lock().unwrap() = Some(f); }
 
     /// Blocks up to `d`; true once Shutdown was requested.
@@ -146,7 +149,12 @@ impl Engine {
                 None => Response::err("unsupported", "this build has no autostart support (use the desktop app)"),
             },
             Request::GetLogs => Response::ok(c.events.logs()),
-            Request::Shutdown => { *self.shutdown.0.lock().unwrap() = true; self.shutdown.1.notify_all(); Response::ok(()) }
+            Request::Shutdown => {
+                *self.shutdown.0.lock().unwrap() = true; self.shutdown.1.notify_all();
+                let hook = self.on_shutdown.lock().unwrap().take();
+                if let Some(f) = hook { f(); }
+                Response::ok(())
+            }
         }
     }
 
