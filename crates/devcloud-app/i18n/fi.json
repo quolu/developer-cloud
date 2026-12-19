@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "macOS:ssä Finderin ja Spotlightin haut suodatetaan automaattisesti. macOS ei salli sovellusten nähdä, mikä ohjelma katsoo kansiota, joten ohitettavien taustaohjelmien luetteloa ei voi tässä käyttää.",
  "err.secret_store": "Salasanan tallentaminen vaatii järjestelmäsi salaisuuksien tallennustilan (Keychain macOS:ssä, Credential Manager Windowsissa, Secret Service kuten GNOME Keyring tai KWallet Linuxissa). Käynnistä tai asenna sellainen ja yritä uudelleen.",
  "err.socket_path": "Tilakansion polku on liian pitkä ohjausliitännälle (koko polun on oltava alle 104 tavua). Valitse lyhyempi tilakansio.",
+ "err.local_network": "Palvelimeen ei saatu yhteyttä{detail}. Tarkista palvelimen osoite ja että NAS on päällä. Jos macOS kysyi, saako Developer Cloud etsiä laitteita paikallisesta verkosta, salli se kohdassa Järjestelmäasetukset > Tietosuoja ja turvallisuus > Paikallinen verkko ja testaa uudelleen.",
  "err.fuse_missing": "Kansioiden siirtäminen Linuxissa vaatii fuse3:n. Asenna fuse3, varmista että /dev/fuse on käytettävissä ja yritä uudelleen.",
  "err.state": "Sovellus on odottamattomassa tilassa: {detail}",
  "err.config": "Asetuksia ei voitu käyttää: {detail}",

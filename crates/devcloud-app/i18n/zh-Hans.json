@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "在 macOS 上，Finder 和 Spotlight 的访问会被自动过滤。macOS 不允许应用得知是哪个程序在查看文件夹，因此这里无法提供要忽略的后台程序列表。",
  "err.secret_store": "保存密码需要系统的密钥存储（macOS 的钥匙串、Windows 的凭据管理器、Linux 上的 GNOME Keyring 或 KWallet 等 Secret Service）。请启动或安装后再试一次。",
  "err.socket_path": "状态文件夹的路径太长，无法创建控制套接字（整个路径必须少于 104 字节）。请选择更短的状态文件夹。",
+ "err.local_network": "无法连接到服务器{detail}。请检查服务器地址以及 NAS 是否已开机。如果 macOS 询问过是否允许 Developer Cloud 发现本地网络上的设备，请在“系统设置 > 隐私与安全性 > 本地网络”中允许，然后再次测试。",
  "err.fuse_missing": "在 Linux 上移动文件夹需要 fuse3。请安装 fuse3 并确保 /dev/fuse 可用，然后再试一次。",
  "err.state": "应用处于意外状态：{detail}",
  "err.config": "无法使用这些设置：{detail}",

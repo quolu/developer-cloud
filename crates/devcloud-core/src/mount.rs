@@ -124,13 +124,55 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
     let Some(pw) = pw else {
         // no stored password: still try (guest / Kerberos / password-less share), the server's own answer decides; -N = never prompt
         let o = Command::new("mount_smbfs").args(["-N", "-o", "nobrowse"]).arg(&unc).arg(mp).output()?;
-        return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) };
+        return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&String::from_utf8_lossy(&o.stderr), false, "")) };
     };
     let mut c = Command::new("script").args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp)
-        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     let mut i = c.stdin.take().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(1)); // wait for the Password prompt; shortcut: fixed delay, upgrade to reading the pty if flaky
-    i.write_all(&pw)?; i.write_all(b"\n")?; // keep stdin open until mount_smbfs exits, else script sends EOF and eats the line
+    // A closed pipe means mount_smbfs already exited without asking for a password (it could not connect, e.g. while the Local Network prompt is pending): its own output tells why.
+    let gone = i.write_all(&pw).and_then(|_| i.write_all(b"\n")).err().is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe); // keep stdin open until it exits, else script sends EOF and eats the line
     let o = c.wait_with_output()?;
-    if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) }
+    if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)), gone, &String::from_utf8_lossy(&pw))) }
+}
+
+/// Why a mount_smbfs run failed. While the app's Local Network permission is pending or denied macOS answers LAN sockets with "No route to host" / "Operation not permitted" and the child
+/// exits before asking for the password. A wrong address or a sleeping NAS gives the same signs, so the error (code local_network) carries the tool's own text and the app words both causes.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn smb_failure(output: &str, pipe_closed: bool, secret: &str) -> Error {
+    // The child runs on a pty: written before its prompt turned echo off, the password comes back in the output. It never goes into an error text; the prompt line goes too.
+    let clean = if secret.is_empty() { output.to_string() } else { output.replace(secret, "") };
+    let output = clean.lines().filter(|l| !l.to_ascii_lowercase().contains("password for")).collect::<Vec<_>>().join("\n");
+    let o = output.to_ascii_lowercase();
+    if pipe_closed || o.contains("no route to host") || o.contains("operation not permitted") { Error::LocalNetwork(output.trim().to_string()) } else { Error::RemoteUnreachable(output.trim().to_string()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_network_signs_name_the_permission_and_other_failures_keep_their_text() {
+        for (out, closed) in [("", true), ("mount_smbfs: server connection failed: No route to host", false), ("Operation not permitted", false)] {
+            let e = smb_failure(out, closed, "");
+            assert_eq!((e.code(), e.detail()), ("local_network", out.trim().to_string()), "{out}");
+        }
+        let e = smb_failure("mount_smbfs: Unknown host\n", true, "");
+        assert_eq!((e.code(), e.detail().as_str()), ("local_network", "mount_smbfs: Unknown host"));
+        let e = smb_failure("mount_smbfs: authentication error\n", false, "");
+        assert_eq!((e.code(), e.detail().as_str()), ("remote_unreachable", "mount_smbfs: authentication error"));
+    }
+
+    /// An echoed password (written before the prompt turned echo off) and the prompt line never reach the error text, in either branch.
+    #[test]
+    fn echoed_password_and_prompt_line_are_dropped() {
+        let out = "Password for nas:secret123\r\nmount_smbfs: server connection failed: No route to host";
+        let other = "Password for nas:secret123\r\nmount_smbfs: authentication error";
+        for (o, code) in [(out, "local_network"), (other, "remote_unreachable")] {
+            let e = smb_failure(o, false, "secret123");
+            let d = e.detail();
+            assert_eq!(e.code(), code);
+            assert!(!d.contains("secret123") && !d.to_lowercase().contains("password"), "{d}");
+            assert!(d.starts_with("mount_smbfs:"), "{d}");
+        }
+    }
 }

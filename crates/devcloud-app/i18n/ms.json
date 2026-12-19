@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "Pada macOS, carian oleh Finder dan Spotlight ditapis secara automatik. macOS tidak membenarkan aplikasi mengetahui program mana yang sedang melihat folder, jadi senarai program latar belakang untuk diabaikan tidak tersedia di sini.",
  "err.secret_store": "Menyimpan kata laluan memerlukan stor rahsia sistem anda (Keychain pada macOS, Credential Manager pada Windows, Secret Service seperti GNOME Keyring atau KWallet pada Linux). Mulakan atau pasang satu, kemudian cuba lagi.",
  "err.socket_path": "Laluan folder keadaan terlalu panjang untuk soket kawalan (keseluruhan laluan mesti kurang daripada 104 bait). Pilih folder keadaan yang lebih pendek.",
+ "err.local_network": "Tidak dapat mencapai pelayan{detail}. Semak alamat pelayan dan pastikan NAS dihidupkan. Jika macOS bertanya sama ada Developer Cloud boleh mencari peranti pada rangkaian setempat, benarkan di Tetapan Sistem > Privasi & Keselamatan > Rangkaian Setempat, kemudian uji semula.",
  "err.fuse_missing": "Memindahkan folder pada Linux memerlukan fuse3. Pasang fuse3 dan pastikan /dev/fuse tersedia, kemudian cuba lagi.",
  "err.state": "Aplikasi berada dalam keadaan yang tidak dijangka: {detail}",
  "err.config": "Tetapan tidak dapat digunakan: {detail}",

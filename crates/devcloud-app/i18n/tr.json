@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "macOS'ta Finder ve Spotlight sorguları otomatik olarak süzülür. macOS uygulamaların bir klasöre hangi programın baktığını öğrenmesine izin vermez, bu yüzden yok sayılacak arka plan programları listesi burada kullanılamaz.",
  "err.secret_store": "Parolayı kaydetmek için sisteminizin güvenli deposu gerekir (macOS'ta Anahtar Zinciri, Windows'ta Kimlik Bilgisi Yöneticisi, Linux'ta GNOME Keyring veya KWallet gibi bir Secret Service). Birini başlatın veya kurun, ardından tekrar deneyin.",
  "err.socket_path": "Durum klasörünün yolu denetim soketi için çok uzun (yolun tamamı 104 bayttan kısa olmalı). Daha kısa bir durum klasörü seçin.",
+ "err.local_network": "Sunucuya ulaşılamadı{detail}. Sunucu adresini ve NAS'ın açık olduğunu kontrol edin. macOS, Developer Cloud'un yerel ağınızdaki aygıtları bulmasına izin verip vermeyeceğinizi sorduysa Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ bölümünden izin verin ve testi yeniden yapın.",
  "err.fuse_missing": "Linux'ta klasörleri taşımak için fuse3 gerekir. fuse3'ü kurun, /dev/fuse'un kullanılabilir olduğundan emin olun ve tekrar deneyin.",
  "err.state": "Uygulama beklenmedik bir durumda: {detail}",
  "err.config": "Ayarlar kullanılamadı: {detail}",

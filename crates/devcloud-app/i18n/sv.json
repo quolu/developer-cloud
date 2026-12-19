@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "På macOS filtreras sökningar från Finder och Spotlight automatiskt. macOS låter inte appar se vilket program som tittar på en mapp, så en lista över bakgrundsprogram att ignorera är inte tillgänglig här.",
  "err.secret_store": "För att spara lösenordet behövs systemets hemlighetslagring (Keychain i macOS, Credential Manager i Windows, en Secret Service som GNOME Keyring eller KWallet i Linux). Starta eller installera en och försök igen.",
  "err.socket_path": "Sökvägen till tillståndsmappen är för lång för kontrollsocketen (hela sökvägen måste vara under 104 byte). Välj en kortare tillståndsmapp.",
+ "err.local_network": "Det gick inte att nå servern{detail}. Kontrollera serveradressen och att NAS:en är på. Om macOS frågade om Developer Cloud får hitta enheter på det lokala nätverket, tillåt det under Systeminställningar > Integritet och säkerhet > Lokalt nätverk och testa igen.",
  "err.fuse_missing": "För att flytta mappar i Linux behövs fuse3. Installera fuse3, se till att /dev/fuse är tillgänglig och försök igen.",
  "err.state": "Appen är i ett oväntat tillstånd: {detail}",
  "err.config": "Inställningarna kunde inte användas: {detail}",

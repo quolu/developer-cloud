@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "macOS rendszeren a Finder és a Spotlight lekérdezései automatikusan kiszűrésre kerülnek. A macOS nem engedi, hogy az alkalmazások lássák, melyik program néz egy mappát, ezért a figyelmen kívül hagyandó háttérprogramok listája itt nem érhető el.",
  "err.secret_store": "A jelszó mentéséhez a rendszer titoktárolójára van szükség (macOS-en Keychain, Windowson Credential Manager, Linuxon egy Secret Service, például GNOME Keyring vagy KWallet). Indítson el vagy telepítsen egyet, majd próbálja újra.",
  "err.socket_path": "Az állapotmappa elérési útja túl hosszú a vezérlő socket számára (a teljes útnak 104 bájt alatt kell maradnia). Válasszon rövidebb állapotmappát.",
+ "err.local_network": "A kiszolgáló nem érhető el{detail}. Ellenőrizze a kiszolgáló címét, és hogy a NAS be van-e kapcsolva. Ha a macOS rákérdezett, hogy a Developer Cloud megkereshet-e eszközöket a helyi hálózaton, engedélyezze a Rendszerbeállítások > Adatvédelem és biztonság > Helyi hálózat alatt, majd tesztelje újra.",
  "err.fuse_missing": "A mappák Linuxon való áthelyezéséhez fuse3 szükséges. Telepítse a fuse3-at, győződjön meg róla, hogy a /dev/fuse elérhető, majd próbálja újra.",
  "err.state": "Az alkalmazás váratlan állapotban van: {detail}",
  "err.config": "A beállítások nem használhatók: {detail}",
