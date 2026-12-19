@@ -32,6 +32,8 @@ struct Shell {
     proxy: EventLoopProxy<UserEvent>,
     show_on_start: bool,
     next_wake: Instant,
+    /// consecutive frames egui wanted at once; after a few, they are paced (a spinner asks every frame)
+    burst: u8,
     /// (locale, all scripts) the egui fonts were last built for.
     fonts: Option<(String, bool)>,
 }
@@ -42,7 +44,7 @@ pub fn run(backend: Arc<AppBackend>, show_on_start: bool) -> Result<(), String> 
     backend.set_proxy(proxy.clone());
     let sb = softbuffer::Context::new(el.owned_display_handle()).map_err(|e| format!("softbuffer: {e}"))?;
     let ctx = egui::Context::default();
-    let mut shell = Shell { ctx, sb, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), ui: UiState::new(), win: None, tray: None, backend, proxy, show_on_start, next_wake: Instant::now(), fonts: None };
+    let mut shell = Shell { ctx, sb, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), ui: UiState::new(), win: None, tray: None, backend, proxy, show_on_start, next_wake: Instant::now(), burst: 0, fonts: None };
     el.run_app(&mut shell).map_err(|e| format!("event loop: {e}"))
 }
 
@@ -80,7 +82,33 @@ impl Shell {
             let _ = buf.present();
         }
         let delay = out.viewport_output.values().next().map_or(Duration::from_millis(500), |v| v.repaint_delay);
-        self.next_wake = Instant::now() + delay.min(Duration::from_millis(500));
+        // a frame egui wants at once is drawn at once (a focus scroll takes two); only a long run of them is paced. The wake-up deadline is fixed:
+        // about_to_wait must not push it back, or a steady stream of events starves the frame egui asked for (RC13 F2)
+        let (now, wake) = pace(delay, &mut self.burst);
+        if now { w.window.request_redraw(); }
+        self.next_wake = Instant::now() + wake;
+    }
+}
+
+/// What to do after a frame: (draw again right now, wake-up delay). A frame egui wants at once is drawn at once (a focus scroll takes two);
+/// only a long run of them is paced, because a spinner asks every frame.
+fn pace(delay: Duration, burst: &mut u8) -> (bool, Duration) {
+    *burst = if delay.is_zero() { burst.saturating_add(1) } else { 0 };
+    (delay.is_zero() && *burst <= 4, delay.clamp(Duration::from_millis(16), Duration::from_millis(500)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// RC13 F2: the real loop needs a display, so its pacing is a pure function; the deadline it returns is what about_to_wait now uses unchanged.
+    #[test]
+    fn frames_wanted_at_once_are_drawn_at_once_and_long_runs_are_paced() {
+        let mut b = 0;
+        let run: Vec<bool> = (0..6).map(|_| pace(Duration::ZERO, &mut b).0).collect();
+        assert_eq!(run, [true, true, true, true, false, false]);
+        assert_eq!(pace(Duration::from_secs(9), &mut b), (false, Duration::from_millis(500)));
+        assert_eq!(b, 0, "an idle frame ends the run");
+        assert_eq!(pace(Duration::ZERO, &mut b).1, Duration::from_millis(16));
     }
 }
 
@@ -129,6 +157,6 @@ impl ApplicationHandler<UserEvent> for Shell {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        el.set_control_flow(if self.win.is_some() { ControlFlow::WaitUntil(self.next_wake.max(Instant::now() + Duration::from_millis(30))) } else { ControlFlow::Wait });
+        el.set_control_flow(if self.win.is_some() { ControlFlow::WaitUntil(self.next_wake) } else { ControlFlow::Wait });
     }
 }

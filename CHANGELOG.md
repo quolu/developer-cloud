@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- Keyboard focus really stays in view in the running app (RC13 F2): the window loop no longer pushes back the frame egui asked for every time another event arrives (every Tab now lands in about 30 ms instead of waiting for the next redraw), and focus-follow ignores the footer and header, so the first-run wizard starts at the top.
 - Final walk fixes (RC13): Test connection on an already-mounted share whose archive subfolder is missing now says the folder is missing (coded, same on all 3 OS) instead of mounting again; Settings scrolls to the keyboard-focused control without waiting for the next key; the step-1 privacy line sits in the fixed footer so it is never pushed out of view.
 - Kept-data messages told truthfully (RC13): only a cut-off restore copy (proven by a marker) says it may be deleted; any other leftover is reported as files you wrote; a folder kept by evict because it changed after archiving has its own sentence.
 - Restore data-loss fixes (RC12): the mirror record after a restore describes the archive (the extracted tree), so a file written during the restore is archived by the next mirror and never deleted by the next evict; evict keeps a body that differs from what was archived; salvage moves never replace an existing file (unique names in `recovered/`); a crash leftover is worded as a partial restore copy; focus after Next goes to the step's first control at once.

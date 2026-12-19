@@ -499,7 +499,9 @@ fn follow_focus(ui: &egui::Ui, seen: &mut FocusSeen) {
         // r is last frame's; `seen.origin` is last frame's content origin
         next.rel = r.rect.min.y - seen.origin;
         let moved = now != seen.id || (next.rel - seen.rel).abs() > 0.5;
-        if moved && r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { ui.scroll_to_rect(r.rect, None); ui.ctx().request_repaint(); }
+        // chrome outside the area (Back/Next in the footer, the header) is clipped by the window, not by this area: its visible part lies outside our viewport
+        let ours = !r.interact_rect.is_positive() || ui.clip_rect().expand(1.0).contains_rect(r.interact_rect);
+        if moved && ours && r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { ui.scroll_to_rect(r.rect, None); ui.ctx().request_repaint(); }
     }
     *seen = next;
 }
@@ -1035,6 +1037,23 @@ mod tests {
             scrolled |= r.rect.min.y > 400.0;
         }
         assert!(scrolled, "the test must reach controls below the first screen");
+    }
+
+    /// RC13 F2 (first launch): focus-follow ignores chrome outside the scroll area, so the first-run wizard starts at the top in every language
+    /// (Next sits in the footer whose height is only known after its first frame; it used to scroll the form).
+    #[test]
+    fn first_run_step_one_starts_at_the_top_in_every_locale() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, _) in i18n::locales() {
+            i18n::set_language(id);
+            let be = Fake { configured: false, ..Default::default() };
+            let (s, mut st) = (Session::new(), UiState::new());
+            let want = t("wizard.intro1");
+            let top = |nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)]| nodes.iter().find(|(_, n)| n.value().or(n.label()) == Some(want.as_str())).and_then(|(_, n)| n.bounds()).map(|b| b.y0);
+            let mut first = None;
+            for i in 0..12 { let y = top(&s.frame(&mut st, &be, vec![])); if i == 2 { first = y; } if i == 11 { assert_eq!(first, y, "{id}: the form moved after the first frames"); assert!(y.is_some(), "{id}: intro line missing"); } }
+        }
+        i18n::set_language("en");
     }
 
     #[test]
