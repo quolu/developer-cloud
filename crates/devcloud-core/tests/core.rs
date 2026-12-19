@@ -501,3 +501,96 @@ fn hydrate_never_probes_the_path_of_a_mount_the_gate_holds() {
     assert!(c.hydrate("p1").unwrap());
     assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
 }
+
+/// Windows-like: the restore fills the stub folder in place (merge, never replace); a failure can be injected after the fill.
+struct FillGate { fail_after_ms: Option<u64>, attempts: std::sync::atomic::AtomicUsize }
+impl FillGate { fn new(fail_after_ms: Option<u64>) -> Arc<Self> { Arc::new(Self { fail_after_ms, attempts: Default::default() }) } }
+impl OsTransparentGate for FillGate {
+    fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+    fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> {
+        self.attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(ms) = self.fail_after_ms { std::thread::sleep(std::time::Duration::from_millis(ms)); return Err(Error::State("callback expired".into())); }
+        let _ = fs::remove_file(d.join(".devcloud-stub"));
+        devcloud_core::core::merge_into(s, d, &s.parent().unwrap().join("recovered").join("p-restore"))?;
+        fs::remove_dir(s)?;
+        Ok(())
+    }
+    fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+    fn fills_in_place(&self) -> bool { true }
+}
+
+fn evicted_with_core(gate: Arc<FillGate>) -> (Env, Core) {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+    let c = Core::new(e.core.cfg.clone(), gate).unwrap();
+    (e, c)
+}
+
+/// fox (RC13 live deploy): a placeholder an earlier restore already filled (with the same tree) is restored, not stuck on the first existing folder.
+#[test]
+fn restore_into_an_already_filled_placeholder_completes_without_loss() {
+    let (e, c) = evicted_with_core(FillGate::new(None));
+    let p = e.root.join("p1");
+    fs::create_dir_all(p.join("App.app/Contents")).unwrap();
+    fs::write(p.join("App.app/Contents/Info.plist"), "x").unwrap();
+    fs::create_dir_all(p.join("src")).unwrap();
+    fs::write(p.join("src/a.txt"), "hello").unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    for f in ["src/a.txt", "run.sh", "App.app/Contents/Info.plist", "src/.git"] { assert!(p.join(f).exists(), "{f}"); }
+    assert!(!c.cfg.staging_dir().join("recovered").exists(), "identical files are not kept twice");
+}
+
+/// A file that differs from the archive is never replaced; the archive's copy is kept next to it in recovered/.
+#[test]
+fn filled_placeholder_keeps_a_differing_file_and_the_archive_copy() {
+    let (e, c) = evicted_with_core(FillGate::new(None));
+    let p = e.root.join("p1");
+    fs::create_dir_all(p.join("src")).unwrap();
+    fs::write(p.join("src/a.txt"), "edited").unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert_eq!(fs::read_to_string(p.join("src/a.txt")).unwrap(), "edited");
+    let rec = c.cfg.staging_dir().join("recovered/p-restore/src/a.txt");
+    assert_eq!(fs::read_to_string(rec).unwrap(), "hello");
+}
+
+/// Never let a partial tree become LOCAL: a non-stub folder under an EVICTED row that is not what was archived is completed, not adopted.
+#[test]
+fn partial_native_folder_under_an_evicted_row_is_completed_not_adopted() {
+    let (e, c) = evicted_with_core(FillGate::new(None));
+    let p = e.root.join("p1");
+    fs::remove_file(p.join(".devcloud-stub")).unwrap();
+    fs::write(p.join("run.sh"), "#!/bin/sh\n").unwrap(); // only a part of the tree
+    assert!(c.hydrate("p1").unwrap());
+    assert!(p.join("src/a.txt").exists() && p.join("App.app/Contents/Info.plist").exists(), "the missing parts came from the archive");
+}
+
+/// A leftover staging folder is a pure archive extract where the restore fills in place: deleted, not reported as possible user data.
+#[test]
+fn leftover_extract_is_deleted_where_the_restore_fills_in_place() {
+    let (e, c) = evicted_with_core(FillGate::new(None));
+    let staged = devcloud_core::gate::staged_path(&c.cfg.staging_dir(), "p1");
+    fs::create_dir_all(staged.join("big")).unwrap();
+    fs::write(staged.join("big/x"), "x").unwrap();
+    assert!(c.hydrate("p1").unwrap());
+    assert!(!c.cfg.staging_dir().join("recovered").exists());
+    assert!(e.root.join("p1/src/a.txt").exists());
+}
+
+/// fox: every caller parked on the project lock started its own full extract after a failed one. A caller that waited gets the failure; a new caller retries.
+#[test]
+fn callers_parked_during_a_failed_restore_get_its_failure_not_a_new_extract() {
+    use std::sync::atomic::Ordering;
+    let g = FillGate::new(Some(500));
+    let (_e, c) = evicted_with_core(g.clone());
+    let c = Arc::new(c);
+    let (a, b) = (c.clone(), c.clone());
+    let ta = std::thread::spawn(move || a.hydrate("p1"));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    let tb = std::thread::spawn(move || b.hydrate("p1")); // parks on the project lock while the first attempt runs
+    assert!(ta.join().unwrap().is_err() && tb.join().unwrap().is_err());
+    assert_eq!(g.attempts.load(Ordering::SeqCst), 1, "the parked caller did not extract again");
+    assert!(c.hydrate("p1").is_err());
+    assert_eq!(g.attempts.load(Ordering::SeqCst), 2, "a fresh access retries");
+}

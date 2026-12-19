@@ -108,11 +108,14 @@ fn status(sh: &Shared) -> TrayStatus {
 /// Refreshes the cached snapshot and the tray on every engine event and at least every 3 s.
 fn pump(sh: Arc<Shared>) {
     let mut sub: Option<std::sync::mpsc::Receiver<Event>> = None;
+    // The window redraws on every Status: send it only when the snapshot or the tray text changed (it was sent every 3 s, redrawing an unchanged window).
+    let mut last = String::new();
+    let mut announce = |sh: &Shared| { let st = status(sh); let key = format!("{:?}|{:?}", sh.snap.lock().unwrap(), st); if key != last { last = key; sh.send(UserEvent::Status(st)); } };
     loop {
-        let Some(e) = sh.engine() else { sh.send(UserEvent::Status(status(&sh))); std::thread::sleep(Duration::from_millis(500)); continue };
+        let Some(e) = sh.engine() else { announce(&sh); std::thread::sleep(Duration::from_millis(500)); continue };
         let rx = sub.get_or_insert_with(|| e.core.events.subscribe());
         if let Ok(s) = e.core.snapshot() { *sh.snap.lock().unwrap() = Some(s); }
-        sh.send(UserEvent::Status(status(&sh)));
+        announce(&sh);
         if let Ok(Event::ShowDashboard) = rx.recv_timeout(Duration::from_secs(3)) { sh.send(UserEvent::Show); }
         while rx.try_recv().is_ok() {}
     }

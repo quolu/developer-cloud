@@ -38,6 +38,42 @@ fn place_unique(from: &std::path::Path, dir: &std::path::Path, name: &std::ffi::
     unreachable!()
 }
 
+/// Moves the entries of `staged` into `dir`, which may already hold part (or all) of the same tree (a placeholder an earlier, cut-off restore filled).
+/// Never replaces: a free name is renamed in, two folders are merged, a byte-identical file is dropped, and a different file stays where it is while the
+/// staged copy goes to `rec` (created on demand). `staged` is left empty. Returns true if `rec` was used.
+pub fn merge_into(staged: &std::path::Path, dir: &std::path::Path, rec: &std::path::Path) -> std::io::Result<bool> {
+    let mut used = false;
+    for e in fs::read_dir(staged)? {
+        let (from, name) = { let e = e?; (e.path(), e.file_name()) };
+        let to = dir.join(&name);
+        match move_noreplace(&from, &to) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let (fm, tm) = (fs::symlink_metadata(&from)?, fs::symlink_metadata(&to)?);
+                if fm.is_dir() && tm.is_dir() { used |= merge_into(&from, &to, &rec.join(&name))?; fs::remove_dir(&from)?; }
+                else if fm.is_file() && tm.is_file() && same_bytes(&from, &to)? { fs::remove_file(&from)?; }
+                else if fm.file_type().is_symlink() && tm.file_type().is_symlink() && fs::read_link(&from)? == fs::read_link(&to)? { fs::remove_file(&from)?; }
+                else { fs::create_dir_all(rec)?; place_unique(&from, rec, &name)?; used = true; }
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(used)
+}
+
+fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    if fs::metadata(a)?.len() != fs::metadata(b)?.len() { return Ok(false); }
+    let (mut x, mut y) = (std::io::BufReader::new(fs::File::open(a)?), std::io::BufReader::new(fs::File::open(b)?));
+    let (mut p, mut q) = ([0u8; 65536], [0u8; 65536]);
+    loop {
+        let n = x.read(&mut p)?;
+        if n == 0 { return Ok(true); }
+        y.read_exact(&mut q[..n])?;
+        if p[..n] != q[..n] { return Ok(false); }
+    }
+}
+
 pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() }
 
 /// Settings that change while the daemon runs (Settings > Save). Everything else in `cfg` needs a restart (see control::Engine::save_config).
@@ -64,6 +100,8 @@ pub struct Core {
     online: AtomicBool,
     /// (when, freed_bytes, remote_bytes): sizes come from the remote meta files, so they are cached.
     sizes: Mutex<Option<(std::time::Instant, u64, u64)>>,
+    /// Per project: (restore attempts finished, last failure as (text, remote unreachable)). A caller that waited on the project lock while an attempt failed gets that failure instead of starting another full extract.
+    hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,
 }
 
 /// Held for the whole hydrate/mirror/evict of one project. flock/LockFileEx locks are per open handle, so this
@@ -85,7 +123,7 @@ impl Core {
         let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
         let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
         let hot = RwLock::new(Hot { idle_secs: cfg.idle_secs, zstd_level: cfg.zstd_level, remote_root: cfg.remote_root.clone(), mount: cfg.mount.clone() });
-        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), sizes: Mutex::new(None) })
+        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), sizes: Mutex::new(None), hydrations: Mutex::new(Default::default()) })
     }
 
     pub fn hot(&self) -> Hot { self.hot.read().unwrap().clone() }
@@ -327,14 +365,30 @@ impl Core {
 
     /// Block until the whole folder is native and local. Returns true if this call did the restore.
     pub fn hydrate(&self, project: &str) -> Result<bool> {
+        let seen = self.hydrations.lock().unwrap().get(project).map_or(0, |h| h.0);
         let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
+        // An attempt finished while this caller waited: if it failed, this caller gets that failure. Every parked caller starting its own full extract kept a failing restore alive for ever (fox, RC13 live deploy).
+        if let Some((n, Some((msg, unreachable)))) = self.hydrations.lock().unwrap().get(project).cloned() {
+            if n > seen { return Err(if unreachable { Error::RemoteUnreachable(msg) } else { Error::State(msg) }); }
+        }
+        let r = self.hydrate_locked(project);
+        let mut h = self.hydrations.lock().unwrap();
+        let e = h.entry(project.to_string()).or_insert((0, None));
+        e.0 += 1;
+        e.1 = r.as_ref().err().map(|x| match x { Error::RemoteUnreachable(m) => (m.clone(), true), x => (x.to_string(), false) });
+        r
+    }
+
+    fn hydrate_locked(&self, project: &str) -> Result<bool> {
         let dir = self.cfg.project_dir(project);
         let row = self.row(project)?;
         if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
         // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
         // Never stat the project path when the gate holds the mount: this may be running inside that mount's own callback (D-RC8-1).
-        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) {
+        // Where the restore fills the folder in place, a non-stub folder under an EVICTED/HYDRATING row may be a PARTIAL fill: it is LOCAL only when it is exactly what was archived, otherwise the restore completes it below. LOCAL would mirror the partial tree over the full archive.
+        let partial_possible = self.gate.fills_in_place() && archive::fingerprint(&dir).map(|f| f.0 != row.fingerprint).unwrap_or(true);
+        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) && !partial_possible {
             self.set_state(project, State::Local)?;
             self.db().touch(project, now())?;
             return Ok(false);
@@ -409,6 +463,8 @@ impl Core {
         let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
         let cut_off = marker.exists();
         if !staged.exists() { let _ = fs::remove_file(&marker); return Ok(()); }
+        // Where the restore fills the placeholder in place, a leftover staging folder is only ever an archive extract (never the old stub dir): nothing of the user's is in it.
+        if self.gate.fills_in_place() { let _ = fs::remove_file(&marker); return Ok(fs::remove_dir_all(staged)?); }
         if dir_is_empty(staged) { let _ = fs::remove_file(&marker); return Ok(fs::remove_dir(staged)?); }
         let rec = self.cfg.staging_dir().join("recovered");
         fs::create_dir_all(&rec)?;

@@ -74,6 +74,7 @@ impl Shell {
         if self.fonts.as_ref() != Some(&want) { fonts::install(&self.ctx, &want.0, want.1); self.fonts = Some(want); w.window.request_redraw(); }
         let input = w.egui_winit.take_egui_input(&w.window);
         let (st, be) = (&mut self.ui, &*self.backend);
+        if std::env::var_os("DEVCLOUD_TRACE").is_some() { eprintln!("[trace] frame"); }
         let out = self.ctx.run_ui(input, |ui| ui::draw(ui, st, be));
         w.egui_winit.handle_platform_output(&w.window, out.platform_output);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -107,11 +108,15 @@ fn quit_on_signals(on_signal: impl Fn() + Send + 'static) {
     std::thread::spawn(move || { let mut b = [0u8; 1]; while unsafe { libc::read(rfd, b.as_mut_ptr().cast(), 1) } >= 0 { on_signal(); } });
 }
 
+/// Longest sleep with nothing to show: egui says "never" when idle, and every event (engine status, input, notices) wakes the loop by itself. Only clock-based
+/// labels ("5 min ago") need a visit now and then. A wake every 500 ms redrew the whole window twice a second for nothing (9.4 % of a core on a Retina Mac).
+const IDLE_WAKE: Duration = Duration::from_secs(10);
+
 /// What to do after a frame: (draw again right now, wake-up delay). A frame egui wants at once is drawn at once (a focus scroll takes two);
 /// only a long run of them is paced, because a spinner asks every frame.
 fn pace(delay: Duration, burst: &mut u8) -> (bool, Duration) {
     *burst = if delay.is_zero() { burst.saturating_add(1) } else { 0 };
-    (delay.is_zero() && *burst <= 4, delay.clamp(Duration::from_millis(16), Duration::from_millis(500)))
+    (delay.is_zero() && *burst <= 4, delay.clamp(Duration::from_millis(16), IDLE_WAKE))
 }
 
 #[cfg(test)]
@@ -132,7 +137,7 @@ mod tests {
         let mut b = 0;
         let run: Vec<bool> = (0..6).map(|_| pace(Duration::ZERO, &mut b).0).collect();
         assert_eq!(run, [true, true, true, true, false, false]);
-        assert_eq!(pace(Duration::from_secs(9), &mut b), (false, Duration::from_millis(500)));
+        assert_eq!(pace(Duration::MAX, &mut b), (false, IDLE_WAKE), "an idle window sleeps long, it does not redraw twice a second");
         assert_eq!(b, 0, "an idle frame ends the run");
         assert_eq!(pace(Duration::ZERO, &mut b).1, Duration::from_millis(16));
     }

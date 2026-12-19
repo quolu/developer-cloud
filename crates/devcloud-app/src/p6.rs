@@ -81,15 +81,41 @@ pub fn has_smb_password(server: &str, user: &str) -> bool { get_smb_password(ser
 pub fn get_smb_password(server: &str, user: &str) -> Option<String> { keyring::Entry::new(&service(server), user).ok()?.get_password().ok() }
 
 pub fn delete_smb_password(server: &str, user: &str) -> Result<(), String> {
-    #[cfg(windows)] win_cred::delete(server)?;
+    #[cfg(windows)] win_cred::delete(server, user)?;
     match keyring::Entry::new(&service(server), user).and_then(|e| e.delete_credential()) { Ok(()) | Err(keyring::Error::NoEntry) => Ok(()), Err(e) => { eprintln!("secret store: {e}"); Err(t("err.secret_store")) } }
+}
+
+/// The Credential Manager entry of one server holds ONE user name; it is the same user when the names match (case-insensitive; `DOMAIN\user` matches a bare `user`).
+/// Plain function (no Win32) so it is tested on every OS.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn same_user(existing: &str, wanted: &str) -> bool {
+    let tail = |s: &str| s.rsplit('\\').next().unwrap_or(s).to_lowercase();
+    existing.eq_ignore_ascii_case(wanted) || ((!existing.contains('\\') || !wanted.contains('\\')) && tail(existing) == tail(wanted))
 }
 
 /// Windows reaches \\server\share with the account's Credential Manager entry of type domain password (target = server), so the same secret is written there too.
 #[cfg(windows)]
 mod win_cred {
-    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_DOMAIN_PASSWORD};
+    use windows_sys::Win32::Security::Credentials::{CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_DOMAIN_PASSWORD};
     fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
+    /// The user name of the server's domain credential: Ok(None) = there is none (ERROR_NOT_FOUND).
+    fn stored_user(server: &str) -> Result<Option<String>, String> {
+        let t = wide(server);
+        let mut p: *mut CREDENTIALW = std::ptr::null_mut();
+        if unsafe { CredReadW(t.as_ptr(), CRED_TYPE_DOMAIN_PASSWORD, 0, &mut p) } == 0 {
+            let e = std::io::Error::last_os_error();
+            return if e.raw_os_error() == Some(1168) { Ok(None) } else { eprintln!("Credential Manager: {e}"); Err(crate::i18n::t("err.secret_store")) };
+        }
+        let u = unsafe {
+            let n = (*p).UserName;
+            let s = if n.is_null() { String::new() } else { let mut l = 0; while *n.add(l) != 0 { l += 1; } String::from_utf16_lossy(std::slice::from_raw_parts(n, l)) };
+            CredFree(p as *const _);
+            s
+        };
+        Ok(Some(u))
+    }
+    /// Windows keeps ONE domain credential per target, and reaching \\server as `user` needs it to name that user, so saving replaces it (the other user's
+    /// copy, if the app saved it, stays in the app's own secret store). Only a user's own entry is ever deleted.
     pub fn write(server: &str, user: &str, pw: &str) -> Result<(), String> {
         let (mut target, mut name) = (wide(server), wide(user));
         let mut blob: Vec<u8> = pw.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
@@ -100,10 +126,26 @@ mod win_cred {
         blob.iter_mut().for_each(|b| *b = 0);
         if ok { Ok(()) } else { eprintln!("Credential Manager: {}", std::io::Error::last_os_error()); Err(crate::i18n::t("err.secret_store")) }
     }
-    pub fn delete(server: &str) -> Result<(), String> {
+    pub fn delete(server: &str, user: &str) -> Result<(), String> {
+        // another user's entry for the same server is not ours to delete (a shared server name may hold a service account's entry)
+        match stored_user(server)? { Some(u) if super::same_user(&u, user) => {} _ => return Ok(()) }
         let t = wide(server);
         if unsafe { CredDeleteW(t.as_ptr(), CRED_TYPE_DOMAIN_PASSWORD, 0) } != 0 { return Ok(()); }
         let e = std::io::Error::last_os_error();
         if e.raw_os_error() == Some(1168) { Ok(()) } else { eprintln!("Credential Manager: {e}"); Err(crate::i18n::t("err.secret_store")) } // ERROR_NOT_FOUND
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_user;
+    /// fox (RC13 live deploy): deleting one user's saved password must not remove another user's credential for the same server.
+    #[test]
+    fn credential_is_deleted_only_for_its_own_user() {
+        assert!(same_user("alice", "alice") && same_user("Kim", "kim"));
+        assert!(same_user("NAS\\kim", "kim") && same_user("kim", "NAS\\Kim"));
+        assert!(!same_user("alice", "bob"));
+        assert!(!same_user("A\\kim", "B\\kim"), "two different domains are two users");
+        assert!(!same_user("", "kim"));
     }
 }

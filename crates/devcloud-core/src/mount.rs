@@ -40,6 +40,42 @@ pub fn ensure_remote(m: &MountConfig, remote_root: &std::path::Path) -> Result<(
     ensure(m)
 }
 
+/// What to type for the prompt gio printed (the text after the last newline): the user name, an empty domain (gio then uses its default), the password.
+/// gio asks only for what the URL leaves open: `smb://user@host/share` gets Domain then Password, a URL without a user gets User, Domain, Password.
+#[cfg(target_os = "linux")]
+fn gio_answer(prompt: &str, user: &str, pw: &str) -> Option<String> {
+    let p = prompt.trim_start();
+    if !p.trim_end().ends_with(':') { return None; }
+    if p.starts_with("User") { Some(user.into()) } else if p.starts_with("Domain") { Some(String::new()) } else if p.starts_with("Password") { Some(pw.into()) } else { None }
+}
+
+/// Runs `gio mount` and answers its prompts one by one as they appear (English, so they are recognisable). The password goes through stdin only, never argv.
+/// An unknown prompt gets EOF, so gio fails at once instead of waiting for ever.
+#[cfg(target_os = "linux")]
+fn answer_gio(share_url: &str, user: &str, pw: &str) -> Result<()> {
+    use std::io::{Read, Write};
+    let mut c = Command::new("gio").arg("mount").arg(share_url).env("LC_ALL", "C").env("LANGUAGE", "C")
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
+    let (mut stdin, mut out, mut err) = (c.stdin.take(), c.stdout.take().unwrap(), c.stderr.take().unwrap());
+    let errs = std::thread::spawn(move || { let mut s = String::new(); let _ = err.read_to_string(&mut s); s });
+    let (mut buf, mut chunk) = (String::new(), [0u8; 512]);
+    loop {
+        let n = out.read(&mut chunk)?;
+        if n == 0 { break; }
+        buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
+        let tail = buf.rsplit('\n').next().unwrap_or("").to_string(); // a prompt has no newline after it
+        if tail.trim().is_empty() || !tail.trim_end().ends_with(':') { continue; }
+        match (gio_answer(&tail, user, pw), stdin.as_mut()) {
+            (Some(a), Some(i)) => { let _ = writeln!(i, "{a}"); let _ = i.flush(); buf.clear(); }
+            _ => { stdin = None; buf.clear(); } // unknown prompt: EOF
+        }
+    }
+    drop(stdin);
+    let st = c.wait()?;
+    let e = errs.join().unwrap_or_default();
+    if st.success() { Ok(()) } else { Err(Error::RemoteUnreachable(e.trim().to_string())) }
+}
+
 pub fn ensure(m: &MountConfig) -> Result<()> {
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
     let run = |c: &mut Command| -> Result<()> {
@@ -51,13 +87,8 @@ pub fn ensure(m: &MountConfig) -> Result<()> {
         // Rootless GVFS. With a provider (the app) the password is piped to gio's prompts (never argv); without one gio uses its own libsecret entry.
         let pw = smb_user_host(&m.share_url).and_then(|(u, h)| PASSWORDS.get().and_then(|f| f(&h, &u)));
         let Some(pw) = pw else { return run(Command::new("gio").arg("mount").arg(&m.share_url)) };
-        use std::io::Write;
-        let mut c = Command::new("gio").arg("mount").arg(&m.share_url).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn()?;
         let user = smb_user_host(&m.share_url).map(|x| x.0).unwrap_or_default();
-        // gio asks: User, Domain, Password. shortcut: fixed answer order, upgrade to a GMountOperation binding if gio changes its prompts.
-        let _ = write!(c.stdin.take().unwrap(), "{user}\n\n{pw}\n");
-        let o = c.wait_with_output()?;
-        return if o.status.success() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) };
+        return answer_gio(&m.share_url, &user, &pw);
     }
     #[cfg(target_os = "macos")]
     {

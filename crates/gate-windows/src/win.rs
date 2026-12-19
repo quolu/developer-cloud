@@ -132,11 +132,13 @@ impl OsTransparentGate for WindowsGate {
     }
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
-        // 1. fill the placeholder with the verified folder (same volume: renames only)
-        for e in std::fs::read_dir(staged)? { let e = e?; std::fs::rename(e.path(), dir.join(e.file_name()))?; }
+        // 1. fill the placeholder with the verified folder (same volume: renames only). The placeholder may already hold part or all of this tree (an earlier restore was
+        // cut off after filling it): merge, never replace, and keep a differing file's staged copy in recovered/ (fox, RC13 live deploy)
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let rec = staged.parent().unwrap_or(staged).join("recovered").join(format!("{name}-{}-restore", devcloud_core::core::now()));
+        devcloud_core::core::merge_into(staged, dir, &rec)?;
         std::fs::remove_dir(staged)?;
         // 2. release every blocked caller (one per access that listed the folder meanwhile); later ones are answered on arrival until settle()
-        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         for p in self.shared.waiters.activate(&name) {
             // a caller that already gave up is no reason to leave the others blocked or to undo a filled folder
             let _ = unsafe { exec(p.conn, p.transfer, p.request, NTSTATUS(0), CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_DISABLE_ON_DEMAND_POPULATION) };
@@ -150,6 +152,8 @@ impl OsTransparentGate for WindowsGate {
         self.shared.waiters.settled(&dir.file_name().unwrap().to_string_lossy());
         Ok(())
     }
+
+    fn fills_in_place(&self) -> bool { true }
 
     fn is_stub(&self, dir: &Path) -> bool {
         // 0x400000 RECALL_ON_DATA_ACCESS | 0x1000 OFFLINE: reading attributes does not trigger a fetch.
