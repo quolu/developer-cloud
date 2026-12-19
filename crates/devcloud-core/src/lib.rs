@@ -25,6 +25,9 @@ pub enum Error {
     Config(String),
     #[error("remote unreachable: {0}")]
     RemoteUnreachable(String),
+    /// A share that did not answer while macOS may be holding back the app's Local Network permission: the app words both causes, the detail is the tool's own text.
+    #[error("remote unreachable (check the address; macOS Local Network permission): {0}")]
+    LocalNetwork(String),
     #[error("checksum mismatch for {0}")]
     Checksum(String),
     #[error("not safe to evict {project}: {reason}")]
@@ -68,12 +71,12 @@ impl std::fmt::Display for Problem {
 impl Error {
     /// The message without the "io:" / "remote unreachable:" style prefix.
     pub fn detail(&self) -> String {
-        match self { Error::RemoteUnreachable(m) | Error::Config(m) | Error::State(m) | Error::Checksum(m) => m.clone(), Error::Unsafe { reason, .. } => reason.clone(), Error::Io(e) => e.to_string(), Error::Db(e) => e.to_string(), Error::Json(e) => e.to_string(), Error::Invalid(p) => p.to_string() }
+        match self { Error::RemoteUnreachable(m) | Error::LocalNetwork(m) | Error::Config(m) | Error::State(m) | Error::Checksum(m) => m.clone(), Error::Unsafe { reason, .. } => reason.clone(), Error::Io(e) => e.to_string(), Error::Db(e) => e.to_string(), Error::Json(e) => e.to_string(), Error::Invalid(p) => p.to_string() }
     }
 
     /// Machine-readable kind for the UI and the control port.
     pub fn code(&self) -> &'static str {
-        match self { Error::Io(_) => "io", Error::Db(_) => "db", Error::Json(_) => "json", Error::Config(_) => "config", Error::RemoteUnreachable(_) => "remote_unreachable", Error::Checksum(_) => "checksum", Error::Unsafe { .. } => "unsafe", Error::State(_) => "state", Error::Invalid(p) => p.code() }
+        match self { Error::Io(_) => "io", Error::Db(_) => "db", Error::Json(_) => "json", Error::Config(_) => "config", Error::RemoteUnreachable(_) => "remote_unreachable", Error::LocalNetwork(_) => "local_network", Error::Checksum(_) => "checksum", Error::Unsafe { .. } => "unsafe", Error::State(_) => "state", Error::Invalid(p) => p.code() }
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;

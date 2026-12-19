@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "En macOS, las consultas de Finder y Spotlight se filtran automáticamente. macOS no permite que las aplicaciones sepan qué programa está mirando una carpeta, así que aquí no hay una lista de programas en segundo plano que ignorar.",
  "err.secret_store": "Guardar la contraseña requiere el almacén de secretos de tu sistema (Llavero en macOS, Administrador de credenciales en Windows, un Secret Service como GNOME Keyring o KWallet en Linux). Inicia o instala uno e inténtalo de nuevo.",
  "err.socket_path": "La ruta de la carpeta de estado es demasiado larga para el socket de control (la ruta completa debe tener menos de 104 bytes). Elige una carpeta de estado más corta.",
+ "err.local_network": "No se pudo conectar con el servidor{detail}. Comprueba la dirección del servidor y que el NAS esté encendido. Si macOS preguntó si Developer Cloud puede encontrar dispositivos en tu red local, permítelo en Ajustes del Sistema > Privacidad y seguridad > Red local y vuelve a probar.",
  "err.fuse_missing": "Mover carpetas en Linux requiere fuse3. Instala fuse3 y asegúrate de que /dev/fuse esté disponible; después, inténtalo de nuevo.",
  "err.state": "La aplicación está en un estado inesperado: {detail}",
  "err.config": "No se pudo usar la configuración: {detail}",

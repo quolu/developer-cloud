@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "W systemie macOS zapytania Finder i Spotlight są filtrowane automatycznie. macOS nie pozwala aplikacjom sprawdzić, który program przegląda folder, dlatego lista programów w tle do pominięcia nie jest tu dostępna.",
  "err.secret_store": "Zapisanie hasła wymaga bezpiecznego magazynu systemu (Pęk kluczy w macOS, Menedżer poświadczeń w Windows, Secret Service, np. GNOME Keyring lub KWallet, w Linux). Uruchom go lub zainstaluj, a następnie spróbuj ponownie.",
  "err.socket_path": "Ścieżka folderu stanu jest zbyt długa dla gniazda sterującego (cała ścieżka musi mieć mniej niż 104 bajty). Wybierz krótszy folder stanu.",
+ "err.local_network": "Nie można połączyć się z serwerem{detail}. Sprawdź adres serwera i czy NAS jest włączony. Jeśli macOS zapytał, czy Developer Cloud może znajdować urządzenia w sieci lokalnej, zezwól w Ustawieniach systemowych > Prywatność i ochrona > Sieć lokalna, a potem sprawdź ponownie.",
  "err.fuse_missing": "Przenoszenie folderów w Linux wymaga fuse3. Zainstaluj fuse3, upewnij się, że /dev/fuse jest dostępny, i spróbuj ponownie.",
  "err.state": "Aplikacja jest w nieoczekiwanym stanie: {detail}",
  "err.config": "Nie udało się użyć ustawień: {detail}",

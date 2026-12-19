@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "Trên macOS, các truy vấn của Finder và Spotlight được lọc tự động. macOS không cho ứng dụng biết chương trình nào đang xem một thư mục, nên không có danh sách chương trình nền cần bỏ qua ở đây.",
  "err.secret_store": "Để lưu mật khẩu, bạn cần kho bảo mật của hệ thống (Keychain trên macOS, Credential Manager trên Windows, một Secret Service như GNOME Keyring hoặc KWallet trên Linux). Hãy khởi động hoặc cài đặt một kho, rồi thử lại.",
  "err.socket_path": "Đường dẫn thư mục trạng thái quá dài đối với socket điều khiển (toàn bộ đường dẫn phải dưới 104 byte). Hãy chọn thư mục trạng thái ngắn hơn.",
+ "err.local_network": "Không thể kết nối tới máy chủ{detail}. Hãy kiểm tra địa chỉ máy chủ và NAS đã bật chưa. Nếu macOS hỏi Developer Cloud có được tìm thiết bị trong mạng cục bộ không, hãy cho phép trong Cài đặt hệ thống > Quyền riêng tư & Bảo mật > Mạng cục bộ, rồi kiểm tra lại.",
  "err.fuse_missing": "Để di chuyển thư mục trên Linux, bạn cần fuse3. Hãy cài đặt fuse3 và đảm bảo /dev/fuse khả dụng, rồi thử lại.",
  "err.state": "Ứng dụng đang ở trạng thái không mong muốn: {detail}",
  "err.config": "Không thể sử dụng phần cài đặt: {detail}",

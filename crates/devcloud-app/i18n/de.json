@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "Unter macOS werden Zugriffe von Finder und Spotlight automatisch herausgefiltert. macOS lässt Apps nicht erkennen, welches Programm einen Ordner ansieht, daher gibt es hier keine Liste zu ignorierender Hintergrundprogramme.",
  "err.secret_store": "Zum Speichern des Passworts wird der sichere Speicher Ihres Systems benötigt (Schlüsselbund unter macOS, Anmeldeinformationsverwaltung unter Windows, ein Secret Service wie GNOME-Schlüsselbund oder KWallet unter Linux). Starten oder installieren Sie ihn und versuchen Sie es dann erneut.",
  "err.socket_path": "Der Pfad des Statusordners ist für den Steuer-Socket zu lang (der gesamte Pfad muss unter 104 Byte bleiben). Wählen Sie einen kürzeren Statusordner.",
+ "err.local_network": "Der Server ist nicht erreichbar{detail}. Prüfen Sie die Serveradresse und ob das NAS eingeschaltet ist. Falls macOS gefragt hat, ob Developer Cloud Geräte in Ihrem lokalen Netzwerk finden darf, erlauben Sie es unter Systemeinstellungen > Datenschutz & Sicherheit > Lokales Netzwerk und testen Sie erneut.",
  "err.fuse_missing": "Zum Verschieben von Ordnern wird unter Linux fuse3 benötigt. Installieren Sie fuse3, stellen Sie sicher, dass /dev/fuse verfügbar ist, und versuchen Sie es dann erneut.",
  "err.state": "Die App befindet sich in einem unerwarteten Zustand: {detail}",
  "err.config": "Die Einstellungen konnten nicht verwendet werden: {detail}",

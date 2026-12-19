@@ -149,6 +149,7 @@
  "settings.mac_scanners_note": "V macOS se iskanja Finderja in Spotlighta samodejno filtrirajo. macOS aplikacijam ne dovoli videti, kateri program gleda mapo, zato seznam programov v ozadju, ki jih je treba prezreti, tu ni na voljo.",
  "err.secret_store": "Za shranjevanje gesla je potrebna shramba skrivnosti vašega sistema (Keychain v macOS, Credential Manager v Windows, Secret Service, kot sta GNOME Keyring ali KWallet, v Linuxu). Zaženite ali namestite eno in poskusite znova.",
  "err.socket_path": "Pot do mape stanja je predolga za nadzorni vtičnik (cela pot mora biti krajša od 104 bajtov). Izberite krajšo mapo stanja.",
+ "err.local_network": "Strežnika ni mogoče doseči{detail}. Preverite naslov strežnika in ali je NAS vklopljen. Če je macOS vprašal, ali sme Developer Cloud iskati naprave v lokalnem omrežju, to dovolite v Sistemskih nastavitvah > Zasebnost in varnost > Lokalno omrežje in poskusite znova.",
  "err.fuse_missing": "Za premikanje map v Linuxu je potreben fuse3. Namestite fuse3, poskrbite, da je /dev/fuse na voljo, in poskusite znova.",
  "err.state": "Aplikacija je v nepričakovanem stanju: {detail}",
  "err.config": "Nastavitev ni bilo mogoče uporabiti: {detail}",

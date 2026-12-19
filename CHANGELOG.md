@@ -1,6 +1,7 @@
 # Changelog
 
 ## 2.0.0
+- macOS: when `mount_smbfs` cannot reach the share before asking for the password, the connection test shows its own message and names both causes (wrong address / NAS off, or the Local Network permission under System Settings > Privacy & Security) instead of "Broken pipe"; testing again after allowing it works without restarting the app.
 - `devcloud status` and the tray no longer read the share: archive sizes are stored in the state DB when a project is mirrored or restored (older rows are filled by the daemon cycle, 8 per minute), the size cache and its wipe on every state change are gone. The CLI gives up with a clear message when the daemon does not answer within 60 s. At most 3 folders restore (extract) at once; the others queue.
 - macOS: the first mount after the wizard no longer stops on a Keychain dialog: the app reads its own saved password in-process; the security tool is only the fallback when no reader is registered.
 - Project names that differ only in case (Kikoeru / kikoeru) no longer share one archive on a case-insensitive share: the second gets its own file name, and a meta that names another project is never taken as this project's.

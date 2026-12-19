@@ -186,7 +186,7 @@ pub fn localize(code: &str, detail: &str) -> String {
     match code {
         "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
         "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
-        "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "socket_path" => t("err.socket_path"), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
+        "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "socket_path" => t("err.socket_path"), "local_network" => tf("err.local_network", &[("detail", &if detail.is_empty() { String::new() } else { format!(" ({detail})") })]), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
         "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"), "secret_store" => t("err.secret_store"),
         _ => tf("err.generic", &d),
     }
@@ -1363,6 +1363,7 @@ mod tests {
         assert!(st.wiz.error.is_none());
         assert_eq!(st.banner.as_ref().map(|b| (b.0, b.1.text())), Some((false, "autostart failed".to_string())));
         assert_eq!(localize("socket_path", ""), t("err.socket_path"));
+        assert!(!localize("local_network", "").contains('(') && localize("local_network", "Unknown host").contains("(Unknown host)"));
     }
 
     /// RC9 K13: a visibly disabled button is disabled for assistive technology too.
