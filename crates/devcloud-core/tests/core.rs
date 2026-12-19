@@ -603,7 +603,8 @@ fn case_only_colliding_project_names_keep_separate_archives() {
     let e = env(&[]);
     make_project(&e.root, "Kikoeru");
     archive::write_archive(&e.root.join("Kikoeru"), &e.remote, "Kikoeru", 3, &|| Ok(true)).unwrap().unwrap();
-    for ext in ["meta.json", "tar.zst"] { fs::copy(e.remote.join(format!("Kikoeru.{ext}")), e.remote.join(format!("kikoeru.{ext}"))).unwrap(); } // what the share answers for the lower-case name
+    // what the share answers for the lower-case name; a remote dir that already folds case (APFS, NTFS) answers by itself, and copying a file onto itself would truncate it
+    if !e.remote.join("kikoeru.meta.json").exists() { for ext in ["meta.json", "tar.zst"] { fs::copy(e.remote.join(format!("Kikoeru.{ext}")), e.remote.join(format!("kikoeru.{ext}"))).unwrap(); } }
     let (big_meta, big_tar) = (fs::read(e.remote.join("kikoeru.meta.json")).unwrap(), fs::read(e.remote.join("kikoeru.tar.zst")).unwrap());
     assert!(archive::read_meta(&e.remote, "kikoeru").unwrap().is_none(), "Kikoeru's meta is not kikoeru's");
     let small = e.root.join("kikoeru");
