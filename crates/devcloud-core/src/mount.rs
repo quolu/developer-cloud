@@ -100,6 +100,14 @@ pub fn ensure(m: &MountConfig) -> Result<()> {
     { let _ = (m, run); return Ok(()); } // UNC path + Credential Manager: nothing to mount
 }
 
+/// The Keychain password through the `security` tool (generic item of the app, else the v1 internet password), trailing newline included. None = not found.
+#[cfg(target_os = "macos")]
+fn keychain_tool_password(user: &str, host: &str) -> Option<Vec<u8>> {
+    let mut pw = Command::new("security").args(["find-generic-password", "-w", "-a", user, "-s", &format!("devcloud-smb:{host}")]).output().ok()?;
+    if !pw.status.success() { pw = Command::new("security").args(["find-internet-password", "-w", "-a", user, "-s", host, "-r", "smb "]).output().ok()?; }
+    pw.status.success().then(|| { let mut v = pw.stdout; while v.last() == Some(&b'\n') { v.pop(); } v })
+}
+
 /// mount_smbfs has no Keychain lookup: it prompts on a controlling tty. Feed it the login-Keychain password over a pty
 /// (`script`), so no plaintext file or argv ever holds the password. Needs the unlocked GUI-session Keychain (run as a LaunchAgent).
 #[cfg(target_os = "macos")]
@@ -107,19 +115,22 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
     use std::{io::Write, process::Stdio};
     let unc = url.replacen("smb:", "", 1);
     let (user, host) = unc.trim_start_matches('/').split_once('@').and_then(|(u, r)| Some((u, r.split('/').next()?))).ok_or_else(|| Error::Invalid(crate::Problem::ShareUrlInvalid))?;
-    // The desktop app stores a generic password (service devcloud-smb:<host>); v1 installs keep an internet password: try both.
-    let mut pw = Command::new("security").args(["find-generic-password", "-w", "-a", user, "-s", &format!("devcloud-smb:{host}")]).output()?;
-    if !pw.status.success() { pw = Command::new("security").args(["find-internet-password", "-w", "-a", user, "-s", host, "-r", "smb "]).output()?; }
-    if !pw.status.success() {
+    // The desktop app registers an in-process reader of its own secret-store item (its ACL trusts the app, so no dialog). The `security` tool is not on that ACL:
+    // asking it makes macOS stop on a login-keychain dialog. It stays only as the fallback when no provider is set (v1 installs, the CLI daemon).
+    let pw = match PASSWORDS.get() {
+        Some(f) => f(host, user).map(String::into_bytes),
+        None => keychain_tool_password(user, host),
+    };
+    let Some(pw) = pw else {
         // no stored password: still try (guest / Kerberos / password-less share), the server's own answer decides; -N = never prompt
         let o = Command::new("mount_smbfs").args(["-N", "-o", "nobrowse"]).arg(&unc).arg(mp).output()?;
         return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) };
-    }
+    };
     let mut c = Command::new("script").args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     let mut i = c.stdin.take().unwrap();
     std::thread::sleep(std::time::Duration::from_secs(1)); // wait for the Password prompt; shortcut: fixed delay, upgrade to reading the pty if flaky
-    i.write_all(&pw.stdout)?; // keep stdin open until mount_smbfs exits, else script sends EOF and eats the line
+    i.write_all(&pw)?; i.write_all(b"\n")?; // keep stdin open until mount_smbfs exits, else script sends EOF and eats the line
     let o = c.wait_with_output()?;
     if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(Error::RemoteUnreachable(String::from_utf8_lossy(&o.stderr).trim().to_string())) }
 }
