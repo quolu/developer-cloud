@@ -21,12 +21,15 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    container: rust:1-bookworm # glibc 2.36 baseline: binaries built here run on Debian 12 / Ubuntu 22.04 and newer
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
       - run: sh packaging/linux/package.sh
+      - name: Packaged binaries need no glibc newer than the baseline
+        run: sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud
       - uses: actions/upload-artifact@v4
         with: { name: linux-package, path: dist/*.tar.gz }
 
