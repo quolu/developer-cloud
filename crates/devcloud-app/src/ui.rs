@@ -233,6 +233,9 @@ fn parse_smb(url: &str) -> (String, String, String) {
 pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     theme::apply(ui.ctx());
     ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |b| { b.set_label(t("app.name")); b.set_description(t("app.name")); }); // label alone does not reach macOS: AXDescription too; the window node is what holds the focus when nothing else does: never unnamed (RC9 K10)
+    // focus moved: draw the next frame at once, where follow_focus brings the focused control into view; egui draws nothing without input, so the view
+    // used to stay one control behind until the next key (RC13 F2)
+    { let (k, now) = (egui::Id::new("dc-last-focus"), ui.memory(|m| m.focused())); if ui.data(|d| d.get_temp::<Option<egui::Id>>(k)) != Some(now) { ui.ctx().request_repaint(); ui.data_mut(|d| d.insert_temp(k, now)); } }
     for n in be.take_notices() { absorb(st, be, n); }
     let configured = be.configured();
     // a focus hand-off needs one more frame, and egui draws nothing without input: ask for the next frames so focus never waits on the next key (RC11 N3)
@@ -496,7 +499,7 @@ fn follow_focus(ui: &egui::Ui, seen: &mut FocusSeen) {
         // r is last frame's; `seen.origin` is last frame's content origin
         next.rel = r.rect.min.y - seen.origin;
         let moved = now != seen.id || (next.rel - seen.rel).abs() > 0.5;
-        if moved && r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { r.scroll_to_me(None); }
+        if moved && r.layer_id == ui.layer_id() && hidden_by_scroll(r.rect, r.interact_rect) { ui.scroll_to_rect(r.rect, None); ui.ctx().request_repaint(); }
     }
     *seen = next;
 }
@@ -514,9 +517,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     ui.add_space(4.0);
                     ui.label(t("wizard.intro2")); ui.label(t("wizard.intro3")); ui.label(t("wizard.intro4"));
                 });
-                #[cfg(target_os = "macos")]
-                theme::callout(ui, &t("wizard.macos_note"));
-                ui.label(theme::secondary(t("wizard.privacy")));
+                if cfg!(any(target_os = "macos", test)) { theme::callout(ui, &t("wizard.macos_note")); } // tests draw it on every OS: the tallest step 1
             }
             1 => theme::card(ui, |ui| {
                 ui.label(theme::title(t("wizard.root_prompt")));
@@ -556,6 +557,8 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     });
     let foot = ui.scope(|ui| {
         if st.wiz.step == 2 { wizard_test(ui, st, be); }
+        // outside the scroll body: tall step-1 text (macOS note) pushed this line out of view and a label cannot take focus to scroll to it
+        if st.wiz.step == 0 { ui.label(theme::secondary(t("wizard.privacy"))); }
         ui.separator();
         wizard_footer(ui, st, be);
     });
@@ -995,6 +998,45 @@ mod tests {
         i18n::set_language("en");
     }
 
+    /// RC13 F4: the step-1 privacy line wraps inside the window in every language (it was cut off at the right edge).
+    #[test]
+    fn wizard_privacy_line_stays_inside_the_window_in_every_locale() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for (id, _) in i18n::locales() {
+            i18n::set_language(id);
+            let be = Fake { configured: false, ..Default::default() };
+            let (s, mut st) = (Session::new(), UiState::new());
+            s.frame(&mut st, &be, vec![]);
+            let nodes = s.frame(&mut st, &be, vec![]);
+            let want = t("wizard.privacy");
+            let b = nodes.iter().find(|(_, n)| n.value().or(n.label()) == Some(want.as_str())).and_then(|(_, n)| n.bounds()).unwrap_or_else(|| panic!("{id}: privacy line missing"));
+            assert!(b.x1 <= 880.0 - 8.0 && b.y1 <= 620.0, "{id}: privacy line {b:?} leaves the window");
+        }
+        i18n::set_language("en");
+    }
+
+    /// RC13 F2: Tab through Settings; the focused control is on screen once the frames egui asks for (no further input) are drawn.
+    #[test]
+    fn settings_scroll_follows_keyboard_focus_in_the_same_frame() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let be = dash();
+        let (s, mut st) = (Session::new(), UiState::new());
+        st.tab = Tab::Settings;
+        s.frame(&mut st, &be, vec![]); s.frame(&mut st, &be, vec![]);
+        let mut scrolled = false;
+        for i in 0..40 {
+            s.frame(&mut st, &be, key(egui::Key::Tab));
+            for _ in 0..8 { if s.again.get() { s.frame(&mut st, &be, vec![]); } }
+            s.frame(&mut st, &be, vec![]); // read_response lags a pass behind
+            let id = s.ctx.memory(|m| m.focused());
+            let Some(r) = id.and_then(|id| s.ctx.read_response(id)) else { continue };
+            assert!(!hidden_by_scroll(r.rect, r.interact_rect) || r.rect.min.y < 60.0, "tab {i}: focused control is out of view {:?} / {:?}", r.rect, r.interact_rect);
+            scrolled |= r.rect.min.y > 400.0;
+        }
+        assert!(scrolled, "the test must reach controls below the first screen");
+    }
+
     #[test]
     fn scroll_follows_only_widgets_the_area_hides() {
         let r = egui::Rect::from_min_size(egui::pos2(10.0, 500.0), egui::vec2(100.0, 30.0));
@@ -1004,12 +1046,13 @@ mod tests {
     }
 
     /// Runs frames of the UI in one persistent context (focus and ids live across frames), optionally with input events.
-    struct Session { ctx: egui::Context, t: std::cell::Cell<f64> }
+    struct Session { ctx: egui::Context, t: std::cell::Cell<f64>, again: std::cell::Cell<bool> }
     impl Session {
-        fn new() -> Self { let ctx = egui::Context::default(); ctx.enable_accesskit(); Self { ctx, t: std::cell::Cell::new(10.0) } }
+        fn new() -> Self { let ctx = egui::Context::default(); ctx.enable_accesskit(); Self { ctx, t: std::cell::Cell::new(10.0), again: Default::default() } }
         fn frame(&self, st: &mut UiState, be: &dyn Backend, events: Vec<egui::Event>) -> Vec<(egui::accesskit::NodeId, egui::accesskit::Node)> {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(880.0, 620.0))), events, time: Some(self.t.replace(self.t.get() + 0.05)), ..Default::default() };
             let out = self.ctx.run_ui(input, |ui| draw(ui, st, be));
+            self.again.set(out.viewport_output.values().any(|v| v.repaint_delay.is_zero()));
             out.platform_output.accesskit_update.map(|u| u.nodes).unwrap_or_default()
         }
     }

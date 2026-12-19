@@ -56,6 +56,7 @@ pub fn apply(ctx: &egui::Context) {
         st.spacing.button_padding = Vec2::new(14.0, 7.0);
         st.spacing.interact_size.y = 32.0;
         st.spacing.text_edit_width = 220.0;
+        st.scroll_animation = egui::style::ScrollAnimation::none(); // focus scrolls land in one frame (RC13 F2)
     });
 }
 

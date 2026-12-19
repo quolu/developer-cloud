@@ -16,6 +16,30 @@ fn smb_user_host(url: &str) -> Option<(String, String)> {
     Some((u.to_string(), rest.split('/').next()?.to_string()))
 }
 
+/// Is the share itself mounted? Decided by the mount (macOS: the mountpoint is on another device than its parent; Linux: the gvfs `smb-share:` folder on the way to remote_root exists), never by whether the archive subfolder exists (RC13 F1).
+pub fn is_mounted(m: &MountConfig, remote_root: &std::path::Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = remote_root;
+        let Some(mp) = m.mountpoint.as_ref() else { return false };
+        return match (std::fs::metadata(mp), mp.parent().map(std::fs::metadata)) { (Ok(a), Some(Ok(b))) => a.dev() != b.dev(), _ => false };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = m;
+        return remote_root.ancestors().any(|a| a.file_name().is_some_and(|n| n.to_string_lossy().starts_with("smb-share:")) && a.is_dir());
+    }
+    #[cfg(windows)]
+    { let _ = (m, remote_root); return true; } // UNC path: there is nothing to mount
+}
+
+/// Mounts the share only when remote_root is missing AND the share is not mounted already; a missing subfolder on a live mount is left for the caller to report (ArchiveMissing).
+pub fn ensure_remote(m: &MountConfig, remote_root: &std::path::Path) -> Result<()> {
+    if remote_root.is_dir() || is_mounted(m, remote_root) { return Ok(()); }
+    ensure(m)
+}
+
 pub fn ensure(m: &MountConfig) -> Result<()> {
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
     let run = |c: &mut Command| -> Result<()> {

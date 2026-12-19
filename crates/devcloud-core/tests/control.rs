@@ -183,6 +183,18 @@ fn probe_rejects_empty_and_overlapping_remote() {
 
 /// RC9 K15: a state folder whose control socket path is over the Unix limit must report that the daemon cannot be reached, not look like "no daemon".
 #[cfg(unix)]
+/// RC13 F1: the share is mounted but the archive subfolder is missing: ArchiveMissing, and no second mount attempt.
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_subfolder_on_a_mounted_share_is_archive_missing_without_mounting() {
+    let t = tempfile::tempdir().unwrap();
+    let share = t.path().join("smb-share:server=h,share=s");
+    std::fs::create_dir_all(&share).unwrap();
+    let cfg = devcloud_core::Config { developer_root: t.path().join("dev"), remote_root: share.join("sub"), state_dir: t.path().join("st"), idle_secs: 100, zstd_level: 3, scanner_images: vec![], mount: Some(devcloud_core::config::MountConfig { share_url: "smb://u@h/s".into(), mountpoint: None }), pins: vec![], language: String::new() };
+    let e = devcloud_core::control::probe(&cfg).unwrap_err();
+    assert!(matches!(e, devcloud_core::Error::Invalid(devcloud_core::Problem::ArchiveMissing)), "{e:?}");
+}
+
 #[test]
 fn long_control_socket_path_is_reported() {
     let long = std::path::PathBuf::from(format!("/tmp/{}", "a".repeat(110)));

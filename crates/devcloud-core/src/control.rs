@@ -64,7 +64,8 @@ pub fn probe(cfg: &Config) -> Result<()> {
         if d.starts_with(&r) || r.starts_with(&d) { return bad(crate::Problem::RootsOverlap); }
     }
     if cfg.mount.is_none() && !cfg.remote_root.is_dir() { return bad(crate::Problem::ArchiveMissing); }
-    if !cfg.remote_root.is_dir() { if let Some(m) = &cfg.mount { crate::mount::ensure(m)?; } }
+    if let Some(m) = &cfg.mount { crate::mount::ensure_remote(m, &cfg.remote_root)?; }
+    if !cfg.remote_root.is_dir() { return bad(crate::Problem::ArchiveMissing); } // the same coded answer on every OS, mounted or not
     Core::test_remote(&cfg.remote_root)
 }
 
