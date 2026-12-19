@@ -238,6 +238,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     { let k = egui::Id::new("dc-fp-frames"); let n = ui.data(|d| d.get_temp::<u8>(k)).unwrap_or(0); if st.focus_pending { if n < 6 { ui.ctx().request_repaint(); } ui.data_mut(|d| d.insert_temp(k, n.saturating_add(1))); } else { ui.data_mut(|d| d.insert_temp(k, 0u8)); } }
     // Start hands the keyboard to the first control of the main screen (R8-L4)
     if st.was_configured == Some(false) && configured { st.focus_pending = true; }
+    // the first-run window is the user's own launch: make it the key window on its first frame, so the first control has the focus from the start (RC13 O4)
+    if st.was_configured.is_none() && !configured { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Focus); }
     st.was_configured = Some(configured);
     if configured { main_header(ui, st, be); } else { wizard_chrome(ui, st, be); }
     egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::same(24))).show_inside(ui, |ui| {
@@ -352,7 +354,7 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("common.next"), egui::vec2(150.0, 44.0), wizard_ready(st)));
                 // keyboard step change that left no focus (the old button went away or is disabled here): continue at Next
                 if st.focus_pending && wizard_ready(st) && (back_clicked || ui.memory(|m| m.focused()).is_none()) { r.request_focus(); st.focus_pending = false; }
-                if r.clicked() { st.focus_pending = true; st.wiz.step += 1; ui.memory_mut(|m| m.surrender_focus(r.id)); } // the next frame sees "no focus" at once and hands it to the step's first control, instead of waiting for egui to drop a disabled Next (RC12 O4)
+                if r.clicked() { st.focus_pending = true; st.wiz.step += 1; ui.memory_mut(|m| m.surrender_focus(r.id)); ui.ctx().request_discard("wizard step changed"); } // run the pass again at once: the new step is drawn and its first control focused before the frame is shown, so no frame has no focus (RC13 O4)
             } else {
                 let r = fixed(ui, "wiz-primary", |ui| theme::primary(ui, &t("wizard.start"), egui::vec2(190.0, 44.0), !st.wiz.starting));
                 if st.focus_pending && ui.memory(|m| m.focused()).is_none() { r.request_focus(); st.focus_pending = false; }
@@ -1220,6 +1222,21 @@ mod tests {
         let said = labels(&s.frame(&mut st, &main, vec![]));
         // Linux only: Orca is silent on Enter, so the app says it; macOS / Windows readers announce the selection event themselves (RC9 K4)
         assert_eq!(said.iter().any(|l| *l == t("common.selected")), cfg!(target_os = "linux"), "{said:?}");
+    }
+
+    /// RC13 O4: Enter on Next shows the next step with its first control focused in the SAME frame (no frame without focus).
+    #[test]
+    fn next_hands_focus_to_the_next_step_in_the_same_frame() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let wiz = Fake { configured: false, ..dash() };
+        let (s, mut st) = (Session::new(), UiState::new());
+        for _ in 0..4 { s.frame(&mut st, &wiz, vec![]); }
+        assert!(s.ctx.memory(|m| m.focused()).is_some(), "Next has the focus at launch");
+        let nodes = s.frame(&mut st, &wiz, key(egui::Key::Enter));
+        assert_eq!(st.wiz.step, 1, "one Enter, one step");
+        assert!(s.ctx.memory(|m| m.focused()).is_some(), "focus is set in the frame that shows the new step");
+        assert!(nodes.iter().any(|(_, n)| n.label() == Some(t("common.projects_folder").as_ref()) || n.value().is_some()), "the new step was in this frame's tree");
     }
 
     /// RC9 K1: the secret-store failure is a code, so it follows a language switch.
