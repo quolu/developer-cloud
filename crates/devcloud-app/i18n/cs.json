@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: soubory zapsané během obnovení byly uchovány ve složce {folder}",
  "log.recovered_partial": "{project}: neúplná kopie z přerušeného obnovení byla uložena do {folder}. Je-li složka projektu úplná, můžete ji smazat.",
+ "log.recovered_changed": "{project}: složka se po archivaci změnila, a proto byla uchována v {folder} místo smazání.",
  "common.selected": "vybráno",
  "log.config_updated": "Nastavení bylo aktualizováno.",
  "log.paused": "Přesouvání nečinných složek bylo pozastaveno.",

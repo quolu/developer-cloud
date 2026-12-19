@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: datoteke, zapisane med obnovitvijo, so ohranjene v {folder}",
  "log.recovered_partial": "{project}: nepopolna kopija prekinjene obnovitve je shranjena v {folder}. Če je mapa projekta popolna, jo lahko izbrišete.",
+ "log.recovered_changed": "{project}: mapa se je po arhiviranju spremenila, zato je shranjena v {folder} namesto izbrisana.",
  "common.selected": "izbrano",
  "log.config_updated": "Nastavitve so posodobljene.",
  "log.paused": "Premikanje nedejavnih map je začasno ustavljeno.",

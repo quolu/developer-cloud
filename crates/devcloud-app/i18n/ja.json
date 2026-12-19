@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: 復元中に書き込まれたファイルを {folder} に残しました",
  "log.recovered_partial": "{project}: 中断された復元の途中のコピーを {folder} に残しました。プロジェクトのフォルダが揃っていれば、削除して構いません。",
+ "log.recovered_changed": "{project}: アーカイブした後にフォルダが変わったため、削除せずに {folder} に残しました。",
  "common.selected": "選択済み",
  "log.config_updated": "設定が更新されました。",
  "log.paused": "未使用フォルダの移動を一時停止しました。",

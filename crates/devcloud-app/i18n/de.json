@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: Während der Wiederherstellung geschriebene Dateien wurden in {folder} aufbewahrt",
  "log.recovered_partial": "{project}: Eine unvollständige Kopie aus einer abgebrochenen Wiederherstellung wurde in {folder} aufbewahrt. Ist der Projektordner vollständig, können Sie sie löschen.",
+ "log.recovered_changed": "{project}: Der Ordner hat sich nach der Archivierung geändert und wurde deshalb nicht gelöscht, sondern in {folder} aufbewahrt.",
  "common.selected": "ausgewählt",
  "log.config_updated": "Die Einstellungen wurden aktualisiert.",
  "log.paused": "Das Verschieben inaktiver Ordner wurde pausiert.",

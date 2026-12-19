@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: các tệp được ghi trong lúc khôi phục đã được giữ lại trong {folder}",
  "log.recovered_partial": "{project}: một bản sao dở dang của lần khôi phục bị gián đoạn được giữ trong {folder}. Nếu thư mục dự án đã đầy đủ, bạn có thể xóa nó.",
+ "log.recovered_changed": "{project}: thư mục đã thay đổi sau khi được lưu trữ, nên được giữ trong {folder} thay vì bị xóa.",
  "common.selected": "đã chọn",
  "log.config_updated": "Đã cập nhật cài đặt.",
  "log.paused": "Đã tạm dừng chuyển các thư mục không dùng.",

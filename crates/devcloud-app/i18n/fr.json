@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project} : les fichiers écrits pendant la restauration ont été conservés dans {folder}",
  "log.recovered_partial": "{project} : une copie partielle d'une restauration interrompue a été conservée dans {folder}. Si le dossier du projet est complet, vous pouvez la supprimer.",
+ "log.recovered_changed": "{project} : le dossier a changé après son archivage ; il a donc été conservé dans {folder} au lieu d'être supprimé.",
  "common.selected": "sélectionné",
  "log.config_updated": "Les réglages ont été mis à jour.",
  "log.paused": "Le déplacement des dossiers inactifs a été mis en pause.",

@@ -202,6 +202,7 @@ fn log_parts(e: &LogEntry) -> (String, String) {
     let what = match &e.event {
         Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
         Event::Error { project, message, code } if code == "recovered" => tf("log.recovered", &[("project", project), ("folder", message)]),
+        Event::Error { project, message, code } if code == "recovered_changed" => tf("log.recovered_changed", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_partial" => tf("log.recovered_partial", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
         Event::ConfigUpdated | Event::StatsUpdated => t("log.config_updated"),
@@ -335,7 +336,9 @@ fn wizard_chrome(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), egui::Sense::hover());
                 ui.painter().rect_filled(r, 3.0, if i <= st.wiz.step { theme::BLUE } else { theme::CARD_BORDER });
             }
-            ui.label(theme::secondary(tf("wizard.step", &[("n", &(st.wiz.step + 1).to_string()), ("total", "4")])));
+            // a live region with a stable id: when Return on Next changes the step but focus stays on Next, the new "Step n of 4" is spoken (RC13 R3)
+            let r = fixed(ui, "wiz-step", |ui| ui.label(theme::secondary(tf("wizard.step", &[("n", &(st.wiz.step + 1).to_string()), ("total", "4")]))));
+            announce(r);
         });
     });
 }
@@ -1041,7 +1044,7 @@ mod tests {
         let ids = |nodes: &[(NodeId, egui::accesskit::Node)]| -> Vec<(String, NodeId)> {
             let mut v: Vec<(String, NodeId)> = nodes.iter().filter_map(|(id, n)| {
                 let name = n.label().unwrap_or_default().to_string();
-                if n.live() == Some(Live::Polite) && !(name.is_empty() && n.value().unwrap_or_default().is_empty()) { Some(("live status".to_string(), *id)) }
+                if n.live() == Some(Live::Polite) && !(name.starts_with("Step ") || n.value().unwrap_or_default().starts_with("Step ")) /* the step label is its own live region (RC13 R3) */ && !(name.is_empty() && n.value().unwrap_or_default().is_empty()) { Some(("live status".to_string(), *id)) }
                 else if [t("common.back"), t("common.next"), t("common.test_connection")].iter().any(|b| *b == name) { Some((name, *id)) } else { None }
             }).collect();
             v.sort_by(|a, b| a.0.cmp(&b.0));

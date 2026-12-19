@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: पुनर्स्थापना के दौरान लिखी गई फ़ाइलें {folder} में रखी गईं",
  "log.recovered_partial": "{project}: बाधित रिस्टोर की अधूरी प्रति {folder} में रखी गई है। अगर प्रोजेक्ट फ़ोल्डर पूरा है, तो आप इसे हटा सकते हैं।",
+ "log.recovered_changed": "{project}: संग्रहित करने के बाद फ़ोल्डर बदल गया, इसलिए उसे हटाने के बजाय {folder} में रखा गया।",
  "common.selected": "चयनित",
  "log.config_updated": "सेटिंग अपडेट की गईं।",
  "log.paused": "निष्क्रिय फ़ोल्डरों का हटाना रोक दिया गया।",

@@ -318,7 +318,7 @@ impl Core {
             fs::create_dir_all(&rec)?;
             let to = rec.join(format!("{project}-{}-evict", now()));
             move_noreplace(&aside, &to)?;
-            self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered".into() });
+            self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered_changed".into() }); // not "written during the restore" (RC13 R2)
             return Ok(true);
         }
         fs::remove_dir_all(&aside)?;
@@ -345,7 +345,11 @@ impl Core {
         let res = (|| -> Result<(Meta, String)> {
             fs::create_dir_all(self.cfg.staging_dir())?;
             self.keep_leftover(project, &staged)?; // never remove_dir_all here: a leftover old stub dir may hold a write made during an earlier restore (RC11 N1)
+            // a marker proves a later leftover is only a cut-off extract (no user writes in it); the old stub dir never has one (RC13 R1)
+            let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
+            fs::write(&marker, b"")?;
             let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
+            let _ = fs::remove_file(&marker);
             // The mirror record must describe the ARCHIVE: fingerprint the extracted tree before the swap, never the live folder afterwards (RC12 O1)
             let fp = archive::fingerprint(&staged)?.0;
             self.gate.remove_stub_and_activate_local(&dir, &staged)?;
@@ -355,7 +359,7 @@ impl Core {
         if res.is_ok() { self.salvage_old_stub(project, &dir, &staged); }
         let m = match res {
             Ok(m) => m,
-            Err(e) => { let _ = fs::remove_dir_all(&staged); self.set_state(project, State::Evicted)?; return Err(e); }
+            Err(e) => { let _ = fs::remove_dir_all(&staged); let _ = fs::remove_file(self.cfg.staging_dir().join(format!("{project}.extracting"))); self.set_state(project, State::Evicted)?; return Err(e); }
         };
         // The folder holds the data now: record that BEFORE settle(), which may block or be cut off (recover() then keeps the data).
         self.set_state(project, State::Local)?;
@@ -402,15 +406,18 @@ impl Core {
 
     /// A `<project>.tmp` that is still in staging before a restore is the old stub dir of an earlier restore (or a cut-off extract): move it to recovered/, never delete it.
     fn keep_leftover(&self, project: &str, staged: &std::path::Path) -> Result<()> {
-        if !staged.exists() { return Ok(()); }
-        if dir_is_empty(staged) { return Ok(fs::remove_dir(staged)?); }
+        let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
+        let cut_off = marker.exists();
+        if !staged.exists() { let _ = fs::remove_file(&marker); return Ok(()); }
+        if dir_is_empty(staged) { let _ = fs::remove_file(&marker); return Ok(fs::remove_dir(staged)?); }
         let rec = self.cfg.staging_dir().join("recovered");
         fs::create_dir_all(&rec)?;
         let mut to = rec.join(format!("{project}-{}-leftover", now()));
         let mut n = 1; while to.symlink_metadata().is_ok() { to = rec.join(format!("{project}-{}-leftover-{n}", now())); n += 1; }
         move_noreplace(staged, &to)?;
-        // a cut-off restore copy, not user writes: its own code so the Logs line says so (RC12 O3)
-        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered_partial".into() });
+        let _ = fs::remove_file(&marker);
+        // Only a proven cut-off extract may be called deletable (RC12 O3); anything else may be the old stub dir with the user's only copy of a write (RC13 R1).
+        self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: if cut_off { "recovered_partial" } else { "recovered" }.into() });
         Ok(())
     }
 

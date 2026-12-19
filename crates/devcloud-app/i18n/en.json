@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: files written during the restore were kept in {folder}",
  "log.recovered_partial": "{project}: a partial copy from a cut-off restore was kept in {folder}. If the project folder is complete, you can delete it.",
+ "log.recovered_changed": "{project}: the folder changed after it was archived, so it was kept in {folder} instead of being deleted.",
  "common.selected": "selected",
  "log.config_updated": "Settings were updated.",
  "log.paused": "Moving idle folders was paused.",

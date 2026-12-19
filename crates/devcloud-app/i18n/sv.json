@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: filer som skrevs under återställningen sparades i {folder}",
  "log.recovered_partial": "{project}: en ofullständig kopia från en avbruten återställning sparades i {folder}. Om projektmappen är komplett kan du ta bort den.",
+ "log.recovered_changed": "{project}: mappen ändrades efter arkiveringen och sparades därför i {folder} i stället för att tas bort.",
  "common.selected": "vald",
  "log.config_updated": "Inställningarna uppdaterades.",
  "log.paused": "Flytten av inaktiva mappar pausades.",

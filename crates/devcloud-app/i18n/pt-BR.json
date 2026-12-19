@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: os arquivos gravados durante a restauração foram mantidos em {folder}",
  "log.recovered_partial": "{project}: uma cópia parcial de uma restauração interrompida foi mantida em {folder}. Se a pasta do projeto estiver completa, você pode excluí-la.",
+ "log.recovered_changed": "{project}: a pasta mudou depois de ser arquivada, então foi mantida em {folder} em vez de ser excluída.",
  "common.selected": "selecionado",
  "log.config_updated": "As configurações foram atualizadas.",
  "log.paused": "A movimentação de pastas inativas foi pausada.",

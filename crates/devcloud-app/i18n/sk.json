@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: súbory zapísané počas obnovy boli zachované v priečinku {folder}",
  "log.recovered_partial": "{project}: neúplná kópia z prerušenej obnovy bola uložená do {folder}. Ak je priečinok projektu úplný, môžete ju odstrániť.",
+ "log.recovered_changed": "{project}: priečinok sa po archivácii zmenil, preto bol uchovaný v {folder} namiesto odstránenia.",
  "common.selected": "vybrané",
  "log.config_updated": "Nastavenia boli aktualizované.",
  "log.paused": "Presúvanie nečinných priečinkov bolo pozastavené.",

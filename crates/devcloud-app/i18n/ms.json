@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: fail yang ditulis semasa pemulihan disimpan dalam {folder}",
  "log.recovered_partial": "{project}: salinan separa daripada pemulihan yang terhenti disimpan dalam {folder}. Jika folder projek lengkap, anda boleh memadamkannya.",
+ "log.recovered_changed": "{project}: folder berubah selepas diarkibkan, jadi ia disimpan dalam {folder} dan tidak dipadam.",
  "common.selected": "dipilih",
  "log.config_updated": "Tetapan telah dikemas kini.",
  "log.paused": "Pemindahan folder yang tidak aktif telah dijeda.",

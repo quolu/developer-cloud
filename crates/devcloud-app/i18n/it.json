@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: i file scritti durante il ripristino sono stati conservati in {folder}",
  "log.recovered_partial": "{project}: una copia parziale di un ripristino interrotto è stata conservata in {folder}. Se la cartella del progetto è completa, puoi eliminarla.",
+ "log.recovered_changed": "{project}: la cartella è cambiata dopo l'archiviazione, quindi è stata conservata in {folder} invece di essere eliminata.",
  "common.selected": "selezionato",
  "log.config_updated": "Le impostazioni sono state aggiornate.",
  "log.paused": "Lo spostamento delle cartelle inattive è stato sospeso.",

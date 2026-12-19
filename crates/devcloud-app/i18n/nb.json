@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: filer skrevet under gjenopprettingen ble beholdt i {folder}",
  "log.recovered_partial": "{project}: en ufullstendig kopi fra en avbrutt gjenoppretting ble lagret i {folder}. Hvis prosjektmappen er komplett, kan du slette den.",
+ "log.recovered_changed": "{project}: mappen endret seg etter arkiveringen og ble derfor lagret i {folder} i stedet for å slettes.",
  "common.selected": "valgt",
  "log.config_updated": "Innstillingene ble oppdatert.",
  "log.paused": "Flytting av inaktive mapper ble satt på pause.",

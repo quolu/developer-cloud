@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: 복원 중에 기록된 파일을 {folder}에 보관했습니다",
  "log.recovered_partial": "{project}: 중단된 복원의 불완전한 사본을 {folder}에 남겼습니다. 프로젝트 폴더가 온전하다면 삭제해도 됩니다.",
+ "log.recovered_changed": "{project}: 보관한 뒤에 폴더가 바뀌어서, 삭제하지 않고 {folder}에 남겼습니다.",
  "common.selected": "선택됨",
  "log.config_updated": "설정이 업데이트되었습니다.",
  "log.paused": "미사용 폴더 이동을 일시 중지했습니다.",

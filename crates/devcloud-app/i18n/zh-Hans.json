@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}：恢复期间写入的文件已保留在 {folder}",
  "log.recovered_partial": "{project}: 中断的还原留下的不完整副本保存在 {folder}。如果项目文件夹完整，可以删除它。",
+ "log.recovered_changed": "{project}: 文件夹在归档之后发生了变化，因此没有删除，而是保存在 {folder}。",
  "common.selected": "已选择",
  "log.config_updated": "设置已更新。",
  "log.paused": "已暂停移动闲置文件夹。",

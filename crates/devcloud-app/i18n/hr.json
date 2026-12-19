@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: datoteke zapisane tijekom vraćanja sačuvane su u {folder}",
  "log.recovered_partial": "{project}: nepotpuna kopija prekinutog vraćanja spremljena je u {folder}. Ako je mapa projekta potpuna, možete je izbrisati.",
+ "log.recovered_changed": "{project}: mapa se promijenila nakon arhiviranja pa je spremljena u {folder} umjesto da bude izbrisana.",
  "common.selected": "odabrano",
  "log.config_updated": "Postavke su ažurirane.",
  "log.paused": "Premještanje neaktivnih mapa je pauzirano.",

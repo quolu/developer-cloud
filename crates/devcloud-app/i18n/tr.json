@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: geri yükleme sırasında yazılan dosyalar {folder} içinde saklandı",
  "log.recovered_partial": "{project}: yarım kalan bir geri yüklemenin eksik kopyası {folder} içinde tutuldu. Proje klasörü eksiksizse silebilirsiniz.",
+ "log.recovered_changed": "{project}: klasör arşivlendikten sonra değiştiği için silinmek yerine {folder} içinde tutuldu.",
  "common.selected": "seçildi",
  "log.config_updated": "Ayarlar güncellendi.",
  "log.paused": "Boştaki klasörlerin taşınması duraklatıldı.",

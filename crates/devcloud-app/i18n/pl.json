@@ -136,6 +136,7 @@
  "log.error": "{project}: {error}",
  "log.recovered": "{project}: pliki zapisane podczas przywracania zachowano w {folder}",
  "log.recovered_partial": "{project}: niepełna kopia z przerwanego przywracania została zachowana w {folder}. Jeśli folder projektu jest kompletny, możesz ją usunąć.",
+ "log.recovered_changed": "{project}: folder zmienił się po zarchiwizowaniu, więc zachowano go w {folder} zamiast usunąć.",
  "common.selected": "wybrano",
  "log.config_updated": "Ustawienia zostały zaktualizowane.",
  "log.paused": "Przenoszenie nieaktywnych folderów zostało wstrzymane.",

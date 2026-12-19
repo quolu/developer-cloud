@@ -359,6 +359,51 @@ fn evict_keeps_a_body_that_changed_after_the_mirror() {
     assert_eq!(fs::read_to_string(e.root.join("p1/late.txt")).unwrap(), "late");
 }
 
+/// RC13 R1: only a proven cut-off extract (marker present) is reported as deletable; any other leftover is reported as kept user writes.
+#[test]
+fn leftover_wording_is_deletable_only_for_a_proven_cut_off_extract() {
+    let codes = |marker: bool| {
+        let e = env(&[]);
+        make_project(&e.root, "p1");
+        assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
+        let rx = e.core.events.subscribe();
+        let left = e.core.cfg.staging_dir().join("p1.tmp");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("x.txt"), "x").unwrap();
+        if marker { fs::write(e.core.cfg.staging_dir().join("p1.extracting"), "").unwrap(); }
+        assert!(e.core.hydrate("p1").unwrap());
+        let mut v = vec![];
+        while let Ok(ev) = rx.try_recv() { if let devcloud_core::events::Event::Error { code, .. } = ev { v.push(code); } }
+        v
+    };
+    assert!(codes(false).contains(&"recovered".to_string()) && !codes(false).contains(&"recovered_partial".to_string()), "unknown leftover = user writes");
+    assert!(codes(true).contains(&"recovered_partial".to_string()), "marked leftover = cut-off extract");
+}
+
+/// RC13 R2: a body that changed after it was archived is kept with its own sentence, not the "written during the restore" one.
+#[test]
+fn evict_safety_net_reports_its_own_code() {
+    struct Late;
+    impl OsTransparentGate for Late {
+        fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> {
+            let aside = d.parent().unwrap().join(".devcloud-staging/p1.evict.tmp");
+            fs::write(aside.join("late.txt"), "late").unwrap(); // written after the archive was taken
+            MarkerGate.install_stub(d)
+        }
+        fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+        fn is_stub(&self, d: &Path) -> bool { MarkerGate.is_stub(d) }
+    }
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    let c = Core::new(e.core.cfg.clone(), Arc::new(Late)).unwrap();
+    let rx = c.events.subscribe();
+    assert!(c.evict_at("p1", u64::MAX / 2).unwrap());
+    let mut codes = vec![];
+    while let Ok(ev) = rx.try_recv() { if let devcloud_core::events::Event::Error { code, .. } = ev { codes.push(code); } }
+    assert!(codes.contains(&"recovered_changed".to_string()), "{codes:?}");
+    assert!(fs::read_dir(c.cfg.staging_dir().join("recovered")).unwrap().flatten().any(|d| d.path().join("late.txt").exists()), "the file was kept");
+}
+
 /// RC11 N1: a writer that still holds the old stub dir keeps creating files after the swap; none that succeeded may be lost.
 #[test]
 fn writes_into_the_old_stub_dir_after_the_swap_are_all_kept() {
