@@ -99,7 +99,7 @@ pub struct Core {
     guard: RwLock<SafetyGuard>,
     hot: RwLock<Hot>,
     online: AtomicBool,
-    /// Full extracts running now (queued callers wait on the condvar): one SMB link shared by dozens of extracts made every one of them crawl).
+    /// Full extracts running now (queued callers wait on the condvar): one SMB link shared by dozens of extracts made every one of them crawl.
     extracts: (Mutex<usize>, std::sync::Condvar),
     /// Per project: (restore attempts finished, last failure as (text, remote unreachable)). A caller that waited on the project lock while an attempt failed gets that failure instead of starting another full extract.
     hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,

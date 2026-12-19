@@ -37,7 +37,7 @@ The config lives in your per-user config folder (`~/.config/devcloud`, `~/Librar
 
 ## Languages
 
-The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language (English when your system language has no catalog). Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS. To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
+The desktop app speaks 43 languages (ja, en, zh-Hans, zh-Hant, ko, es, es-419, fr, fr-CA, de, it, pt-BR, pt-PT, nl, ru, uk, pl, tr, vi, th, id, ms, hi, bn, ta, te, mr, gu, kn, ml, pa, ca, cs, da, el, fi, hr, hu, nb, ro, sk, sl, sv) and follows the system language (English when your system language has no catalog). Pick another in Settings (or in the wizard); it applies at once, tray included. Text is drawn with fonts installed on your OS, with egui's small built-in fallback fonts bundled under their own licences (see [third-party notices](packaging/notices/THIRD_PARTY_NOTICES.txt)). To add or fix a translation, edit `crates/devcloud-app/i18n/<id>.json` and run `python3 scripts/check-i18n.py`.
 
 ## macOS permissions, honestly
 
@@ -80,4 +80,4 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 - After a restore, anything written while it ran is kept: in the project, or in `<state folder's staging>/recovered/` when the name was taken. A `...-evict` folder there is a project folder that changed after it was archived and was kept instead of deleted. A `...-leftover` folder there is only a cut-off restore copy (delete it when the project folder is complete); other folders hold your files.
 - Clean-room implementation under the MIT license; other projects (e.g. nextcloud/desktop cfapi) were read for behavior only.
 
-License: [MIT](LICENSE). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).
+License: [MIT](LICENSE) (bundled font notices: [packaging/notices/THIRD_PARTY_NOTICES.txt](packaging/notices/THIRD_PARTY_NOTICES.txt)). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md). History: [CHANGELOG.md](CHANGELOG.md).

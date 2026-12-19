@@ -7,7 +7,8 @@ import json, re, subprocess, sys
 from pathlib import Path
 
 ALLOWED = {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unlicense", "CC0-1.0", "0BSD", "BSL-1.0", "Unicode-3.0", "Unicode-DFS-2016", "LLVM-exception", "OFL-1.1", "Ubuntu-font-1.0"}
-NOTICE_FILES = ["OFL.txt", "UFL.txt", "THIRD_PARTY_NOTICES.txt"]
+NOTICE_FILES = ["OFL.txt", "UFL.txt", "Hack-LICENSE.txt", "emoji-icon-font-LICENSE.txt", "THIRD_PARTY_NOTICES.txt"]
+COPYRIGHT_FILES = ["OFL.txt", "UFL.txt", "THIRD_PARTY_NOTICES.txt"] # a bare licence template without its copyright line does not satisfy OFL-1.1 / UFL-1.0
 TARGETS = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
 
 def ok(expr: str) -> bool:
@@ -49,5 +50,8 @@ for k, v in sorted(bad.items()): print(f"NOT PERMISSIVE: {k}: {v}")
 if any(re.search(r"OFL-1\.1|Ubuntu-font", v) for v in seen.values()):
     for f in NOTICE_FILES:
         if not (Path(__file__).resolve().parent.parent / "packaging" / "notices" / f).is_file(): bad["notice " + f] = "a bundled font licence needs its notice file in packaging/notices/"; print(f"MISSING NOTICE: packaging/notices/{f}")
+    for f in COPYRIGHT_FILES:
+        p = Path(__file__).resolve().parent.parent / "packaging" / "notices" / f
+        if p.is_file() and "Copyright" not in p.read_text(encoding="utf-8"): bad["notice " + f] = "no copyright line"; print(f"NO COPYRIGHT LINE: packaging/notices/{f}")
 print(f"{len(seen)} crates checked, {len(bad)} problem(s)")
 sys.exit(1 if bad else 0)
