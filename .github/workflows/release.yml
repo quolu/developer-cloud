@@ -55,7 +55,8 @@ jobs:
           xcrun stapler staple "dist/Developer Cloud.app"
           xcrun stapler validate "dist/Developer Cloud.app"
           spctl -a -vv -t exec "dist/Developer Cloud.app"
-          lipo -archs "dist/Developer Cloud.app/Contents/MacOS/devcloud-app" dist/devcloud
+          lipo -archs "dist/Developer Cloud.app/Contents/MacOS/devcloud-app"
+          lipo -archs dist/devcloud
       - name: Zip (version in the name)
         run: sh packaging/macos/zip.sh "dist/DeveloperCloud-$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//')-macos-universal.zip"
       - if: startsWith(github.ref, 'refs/tags/')
