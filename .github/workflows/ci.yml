@@ -9,10 +9,11 @@ jobs:
   hygiene:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1" }
       - name: No private names, addresses or secrets in tracked files
-        env: { LEAK_PATTERNS: "${{ vars.LEAK_PATTERNS }}" }
+        env: { LEAK_PATTERNS: "${{ secrets.LEAK_PATTERNS }}" }
         run: sh scripts/check-leaks.sh
       - name: UI catalogs - 43 LTR locales, key and placeholder parity, no hardcoded text
         run: python3 scripts/check-i18n.py
@@ -21,11 +22,12 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
-    container: { image: "rust:1-bookworm", options: "--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined" } # FUSE for the gate test below; built on Debian 12; check-glibc.sh keeps the binaries at GLIBC_2.35 or older, so they also run on Ubuntu 22.04
+    container: { image: "rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d", options: "--device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined" } # FUSE for the gate test below; built on Debian 12; check-glibc.sh keeps the binaries at GLIBC_2.35 or older, so they also run on Ubuntu 22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --workspace --locked
       - name: Real FUSE gate end to end (evict, read, write-first, symlink, exec, git)
         run: |
@@ -35,28 +37,30 @@ jobs:
       - run: sh packaging/linux/package.sh
       - name: Packaged binaries need no glibc newer than the baseline
         run: sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: linux-package, path: dist/*.tar.gz }
 
   macos:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # gate-linux (FUSE) does not build here, so the workspace is selected crate by crate
       - run: cargo test --locked -p devcloud-core -p gate-macos -p devcloud -p devcloud-app
       - run: sh packaging/macos/build-app.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: macos-app, path: dist }
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --locked -p devcloud-core -p gate-windows -p devcloud -p devcloud-app
       - run: powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: windows-package, path: dist/*.zip }

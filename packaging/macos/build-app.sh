@@ -9,10 +9,10 @@ while [ $# -gt 0 ]; do case "$1" in --sign) SIGN=$2; shift 2;; --universal) UNIV
 cd "$(dirname "$0")/../.."
 if [ "$UNIVERSAL" = 1 ]; then
   BIN=target/universal; mkdir -p "$BIN"
-  for T in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --target $T -p devcloud-app -p devcloud; done
+  for T in aarch64-apple-darwin x86_64-apple-darwin; do cargo build --release --locked --target $T -p devcloud-app -p devcloud; done
   for B in devcloud-app devcloud; do lipo -create target/aarch64-apple-darwin/release/$B target/x86_64-apple-darwin/release/$B -output "$BIN/$B"; done
 else
-  cargo build --release -p devcloud-app -p devcloud; BIN=target/release
+  cargo build --release --locked -p devcloud-app -p devcloud; BIN=target/release
 fi
 APP="$OUT/Developer Cloud.app"; rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/devcloud-app" "$APP/Contents/MacOS/devcloud-app"

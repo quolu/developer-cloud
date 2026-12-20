@@ -1,7 +1,7 @@
 name: Release
 # Push a tag like v2.0.0: builds the three packages, attaches them to a GitHub release, then adds SHA256SUMS.
 # Run it by hand (workflow_dispatch) to get the same packages as workflow artifacts without touching any Release.
-# macOS is built, signed (Developer ID, hardened runtime), notarized and stapled on the self-hosted release Mac; it never uploads an unsigned build.
+# macOS is built, signed (Developer ID, hardened runtime), notarized and stapled on GitHub-hosted macos-latest using the protected 'release' Environment (main and v* tags only); it never uploads an unsigned build.
 on:
   push: { tags: ["v*"] }
   workflow_dispatch:
@@ -14,41 +14,65 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  container: "rust:1-bookworm", build: "sh packaging/linux/package.sh && sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud", files: "dist/*.tar.gz", artifact: linux }
+          - { os: ubuntu-latest,  container: "rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d", build: "sh packaging/linux/package.sh && sh scripts/check-glibc.sh dist/*/devcloud-app dist/*/devcloud", files: "dist/*.tar.gz", artifact: linux }
           - { os: windows-latest, build: "powershell -ExecutionPolicy Bypass -File packaging/windows/build.ps1", files: "dist/*.zip", artifact: windows }
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }} # Linux only: built on Debian 12 (glibc 2.36); check-glibc.sh keeps the binaries at GLIBC_2.35 for Ubuntu 22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: ${{ matrix.build }}
       - if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with: { files: "${{ matrix.files }}", generate_release_notes: true }
       - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: "package-${{ matrix.artifact }}", path: "${{ matrix.files }}" }
 
   macos:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: [self-hosted, macOS, devcloud-release]
-    env: { SIGN_IDENTITY: "${{ vars.MACOS_SIGN_IDENTITY }}" } # certificate SHA-1 of the Developer ID identity in the runner user's login keychain
+    runs-on: macos-latest
+    environment: release
+    env:
+      SIGN_IDENTITY: "${{ secrets.MACOS_SIGN_IDENTITY }}"
+      SIGN_P12_B64: "${{ secrets.MACOS_SIGN_P12_B64 }}"
+      SIGN_P12_PASS: "${{ secrets.MACOS_SIGN_P12_PASS }}"
+      ASC_NOTARY_KEY_B64: "${{ secrets.ASC_NOTARY_KEY_B64 }}"
+      ASC_KEY_ID: "${{ secrets.ASC_KEY_ID }}"
+      ASC_ISSUER_ID: "${{ secrets.ASC_ISSUER_ID }}"
     steps:
-      - uses: actions/checkout@v4
-      - name: Signing identity and notary profile must exist (fail before building)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Import signing certificate into temporary keychain and verify secrets
         run: |
-          [ -n "$SIGN_IDENTITY" ] || { echo "::error::repository variable MACOS_SIGN_IDENTITY is not set"; exit 1; }
-          security find-identity -v -p codesigning | grep -q "$SIGN_IDENTITY" || { echo "::error::signing identity not found in the runner's keychain"; exit 1; }
-          xcrun notarytool history --keychain-profile devcloud-notary >/dev/null || { echo "::error::notarytool keychain profile devcloud-notary not found"; exit 1; }
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+          for v in SIGN_IDENTITY SIGN_P12_B64 SIGN_P12_PASS ASC_NOTARY_KEY_B64 ASC_KEY_ID ASC_ISSUER_ID; do
+            eval "[ -n \"\$$v\" ]" || { echo "::error::release environment secret for $v is not set"; exit 1; }
+          done
+          KC="$RUNNER_TEMP/devcloud-build.keychain-db"
+          KC_PASS="$(openssl rand -hex 24)"
+          printf '%s' "$SIGN_P12_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          chmod 600 "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$SIGN_P12_PASS" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KC" | grep -q "$SIGN_IDENTITY" || { echo "::error::signing identity not found in temporary keychain"; exit 1; }
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with: { toolchain: "1.100.1", targets: "aarch64-apple-darwin,x86_64-apple-darwin" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Universal (arm64 + x86_64) app and CLI, signed with the hardened runtime
         run: sh packaging/macos/build-app.sh --universal --sign "$SIGN_IDENTITY"
       - name: Notarize
         run: |
           sh packaging/macos/zip.sh dist/notarize.zip
-          xcrun notarytool submit dist/notarize.zip --keychain-profile devcloud-notary --wait | tee dist/notary.log
+          printf '%s' "$ASC_NOTARY_KEY_B64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          xcrun notarytool submit dist/notarize.zip --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" --wait | tee dist/notary.log
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
           grep -q "status: Accepted" dist/notary.log || { echo "::error::notarization was not accepted"; exit 1; }
           rm dist/notarize.zip dist/notary.log
       - name: Staple and check Gatekeeper
@@ -60,11 +84,16 @@ jobs:
           lipo -archs dist/devcloud
       - name: Zip (version in the name)
         run: sh packaging/macos/zip.sh "dist/DeveloperCloud-$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//')-macos-universal.zip"
+      - name: Clean up temporary keychain and key files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/devcloud-build.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/AuthKey.p8"
       - if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with: { files: "dist/DeveloperCloud-*-macos-universal.zip", generate_release_notes: true }
       - if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: package-macos, path: "dist/DeveloperCloud-*-macos-universal.zip" }
 
   checksums:
@@ -72,8 +101,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
-      - env: { GH_TOKEN: "${{ github.token }}" }
+      - env:
+          GH_TOKEN: "${{ github.token }}"
+          REF_NAME: "${{ github.ref_name }}"
         run: |
-          gh release download "${{ github.ref_name }}" --repo "${{ github.repository }}" --dir assets --pattern '*.tar.gz' --pattern '*.zip'
+          gh release download "$REF_NAME" --repo "${{ github.repository }}" --dir assets --pattern '*.tar.gz' --pattern '*.zip'
           (cd assets && sha256sum * > SHA256SUMS && cat SHA256SUMS)
-          gh release upload "${{ github.ref_name }}" --repo "${{ github.repository }}" assets/SHA256SUMS --clobber
+          gh release upload "$REF_NAME" --repo "${{ github.repository }}" assets/SHA256SUMS --clobber
