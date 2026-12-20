@@ -15,7 +15,7 @@ pub fn inside(staged: &Path, real: &Path) -> bool {
     match (std::fs::canonicalize(staged), std::fs::canonicalize(real)) { (Ok(s), Ok(r)) => r.starts_with(s), _ => false }
 }
 
-/// 32 random bytes from the OS, hex: the per-run secret. It lives in this process, the login keychain entry made for one mount, and nowhere else.
+/// 32 random bytes from the OS, hex: the per-run secret. It lives in this process and in the pty of one mount_webdav (never argv, URL, mount table or keychain).
 pub fn new_secret() -> std::io::Result<String> {
     use std::io::Read;
     let mut b = [0u8; 32];

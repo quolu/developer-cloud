@@ -2,8 +2,8 @@ use devcloud_core::config::discover_config;
 use devcloud_core::control::{Client, Request};
 use devcloud_core::core::Snapshot;
 use devcloud_core::lock::AppLock;
-use devcloud_core::{gate::MarkerGate, Config, Core, Result};
-use std::{path::{Path, PathBuf}, process::exit, sync::Arc};
+use devcloud_core::{Config, Core, Result};
+use std::{path::{Path, PathBuf}, process::exit};
 
 const USAGE: &str = "usage: devcloud [config.toml] <status|mirror|evict|hydrate|pin|unpin|pause|resume|stop> [project]\n       devcloud [config.toml] serve [--evict-now <project>...]   (daemon: OS gate + lifecycle cycle every 60s + local control socket)\n       devcloud [config.toml] unregister                         (Windows: remove the sync root)\nconfig.toml defaults to the per-user config folder (v1 ~/.config/devcloud/config.toml is still found).\nWith a running daemon, commands go to it; without one, status/pin/unpin/mirror/pause/resume work offline (evict and hydrate need the app or `devcloud serve`).";
 
@@ -68,7 +68,7 @@ fn main() {
         if let Ok(mut cl) = Client::connect(&cfg.state_dir) { if via_daemon(&mut cl, &a[0], a.get(1))? { return Ok(()); } }
         // No daemon: state and archive only; evict/hydrate need the OS gate, which lives in the daemon.
         if matches!(a[0].as_str(), "evict" | "hydrate") { return Err(devcloud_core::Error::State(format!("{} needs the running Developer Cloud app or `devcloud serve` (no daemon is running)", a[0]))); }
-        let core = Core::offline(cfg, Arc::new(MarkerGate))?;
+        let core = Core::offline(cfg, None)?;
         let p = || a.get(1).ok_or_else(|| devcloud_core::Error::State("project required".into()));
         match a[0].as_str() {
             "status" => for r in core.status()? { println!("{}\t{:?}\tlast_active={}\tpinned={}", r.name, r.state, r.last_active, r.pinned); },

@@ -58,7 +58,7 @@ Offline CLI (no daemon) never changes a row to MIRRORING/EVICTING/EVICTED/HYDRAT
 | State | Event | Condition | Next | Action |
 |---|---|---|---|---|
 | (launch) | lock held | peer answers with a window | (exit 0) | peer shows its window |
-| (launch) | lock held | peer is headless (`devcloud serve`) | (exit 0) | the app tells the user, in its own dialog, that Developer Cloud runs as a background service and gives the OS command to stop/disable it (so a service manager does not restart it) |
+| (launch) | lock held | peer is headless (`devcloud serve`) | (exit 0) | the app tells the user, in its own dialog, that Developer Cloud runs as a background service and says to run `devcloud stop` (the shipped Linux/macOS service files restart only after a failure, and the Windows task only after a failed run, so a clean stop stays stopped) |
 | (launch) | lock acquired, no config | | UNCONFIGURED | tray "Setup needed", wizard |
 | (launch) | lock acquired, config | | STARTING | gate start, `recover()`, `restore_stubs()` |
 | UNCONFIGURED | setup completed | config saved | STARTING | |

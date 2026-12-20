@@ -212,6 +212,8 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
             let Some(p) = proj.clone() else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
             *p.last.lock().unwrap() = std::time::Instant::now();
             if !["PROPFIND", "GET", "HEAD"].contains(&method.as_str()) { return send(&mut w, 405, "Method Not Allowed", "text/plain", &[], b"", false); }
+            // a bad path is refused before anything can start a restore
+            let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
             let ready = p.phase.lock().unwrap().clone();
             // Stub root metadata, volume probes: answered without restoring.
             if matches!(ready, Phase::Stub | Phase::Failed) {
@@ -219,7 +221,6 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
                 if rel.split('/').next().map_or(false, is_probe) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
             }
             let staged = match wait_ready(&sh, &name, &p) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
-            let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
             let real = staged.join(&safe);
             trace(format!("serving {}", real.display()));
             let Ok(m) = std::fs::symlink_metadata(&real) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };

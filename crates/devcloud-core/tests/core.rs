@@ -221,7 +221,7 @@ fn offline_status_does_not_sweep_staging_or_flip_rows() {
     set_state(&e, "p1", "HYDRATING");
     let tmp = e.core.cfg.staging_dir().join("p1.tmp/src");
     fs::create_dir_all(&tmp).unwrap();
-    let off = Core::offline(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    let off = Core::offline(e.core.cfg.clone(), None).unwrap();
     assert_eq!(format!("{:?}", off.status().unwrap()[0].state), "Hydrating");
     assert!(tmp.exists(), "status must not sweep .devcloud-staging/*.tmp");
 }
@@ -236,6 +236,24 @@ fn evicting_with_intact_aside_body_restores_local_dir() {
     fs::create_dir_all(e.core.cfg.staging_dir()).unwrap();
     fs::rename(e.root.join("p1"), &aside).unwrap();
     fs::create_dir(e.root.join("p1")).unwrap(); // empty dir where the stub failed to mount
+    let c = Core::new(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+    assert!(!aside.exists());
+}
+
+/// F20: EVICTING + intact aside + a folder holding only the gate's marker: recover() restores the aside (the marker is no user data).
+#[test]
+fn evicting_with_aside_and_marker_only_folder_restores_local_dir() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.status().unwrap();
+    set_state(&e, "p1", "EVICTING");
+    let aside = e.core.cfg.staging_dir().join("p1.evict.tmp");
+    fs::create_dir_all(e.core.cfg.staging_dir()).unwrap();
+    fs::rename(e.root.join("p1"), &aside).unwrap();
+    fs::create_dir(e.root.join("p1")).unwrap();
+    fs::write(e.root.join("p1/.devcloud-stub"), b"").unwrap();
     let c = Core::new(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
     assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
     assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
@@ -497,7 +515,7 @@ fn hydrate_never_probes_the_path_of_a_mount_the_gate_holds() {
     let e = env(&[]);
     make_project(&e.root, "p1");
     assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap());
-    let c = Core::offline(e.core.cfg.clone(), Arc::new(AttachedGate)).unwrap();
+    let c = Core::offline(e.core.cfg.clone(), Some(Arc::new(AttachedGate))).unwrap();
     assert!(c.hydrate("p1").unwrap());
     assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
 }
