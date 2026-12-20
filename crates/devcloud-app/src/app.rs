@@ -31,6 +31,8 @@ struct Shared {
     loaded: Mutex<Option<Config>>,
     /// A settings save made while the engine was still starting: applied as SaveConfig once it is up (never a second engine).
     pending_save: Mutex<Option<(String, Config)>>,
+    /// config.toml as the engine last saved/reloaded it: the UI reads this every frame, never the file (refreshed on ConfigUpdated, after every request, every 3 s).
+    cfg: Mutex<Option<Config>>,
 }
 
 pub struct AppBackend { config_path: PathBuf, sh: Arc<Shared>, _lock: AppLock }
@@ -39,7 +41,9 @@ impl Shared {
     fn send(&self, e: UserEvent) { if let Some(p) = &*self.proxy.lock().unwrap() { let _ = p.send_event(e); } }
     fn push(&self, n: Notice) { self.notices.lock().unwrap().push(n); self.send(UserEvent::Wake); }
     fn engine(&self) -> Option<Arc<Engine>> { self.engine.lock().unwrap().clone() }
+    fn refresh_cfg(&self, e: &Engine) { *self.cfg.lock().unwrap() = Some(e.current_config()); }
     fn set_engine(self: &Arc<Self>, e: Arc<Engine>) {
+        self.refresh_cfg(&e);
         *self.engine.lock().unwrap() = Some(e.clone());
         // `devcloud stop` reaches the engine as Shutdown; the app is only done when its window loop quits, the same way the tray's Quit does
         let sh = self.clone();
@@ -58,7 +62,7 @@ impl Shared {
     fn flush_pending(self: &Arc<Self>, e: &Arc<Engine>) {
         let Some((label, config)) = self.pending_save.lock().unwrap().take() else { return };
         let (e, sh) = (e.clone(), self.clone());
-        std::thread::spawn(move || { let n = notice(&label, e.handle(Request::SaveConfig { config })); sh.push(n); });
+        std::thread::spawn(move || { let n = notice(&label, e.handle(Request::SaveConfig { config })); sh.refresh_cfg(&e); sh.push(n); });
     }
 }
 
@@ -72,7 +76,7 @@ impl AppBackend {
     /// `loaded` is the config.toml read at launch (None = first run).
     pub fn new(config_path: PathBuf, lock: AppLock, loaded: Option<Config>) -> Arc<Self> {
         devcloud_core::mount::set_password_provider(Box::new(|server, user| p6::get_smb_password(server, user)));
-        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None), lang_save: Mutex::new(()), configured: AtomicBool::new(loaded.is_some()), startup_error: Mutex::new(None), loaded: Mutex::new(loaded), pending_save: Mutex::new(None) });
+        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None), lang_save: Mutex::new(()), configured: AtomicBool::new(loaded.is_some()), startup_error: Mutex::new(None), loaded: Mutex::new(loaded), pending_save: Mutex::new(None), cfg: Mutex::new(None) });
         let s2 = sh.clone();
         std::thread::spawn(move || pump(s2));
         Arc::new(Self { config_path, sh, _lock: lock })
@@ -133,8 +137,11 @@ fn pump(sh: Arc<Shared>) {
         if let Ok(s) = e.core.snapshot() { *sh.snap.lock().unwrap() = Some(s); }
         announce(&sh);
         // drain everything queued, but never lose a ShowDashboard among it
-        let mut show = matches!(rx.recv_timeout(Duration::from_secs(3)), Ok(Event::ShowDashboard));
-        while let Ok(ev) = rx.try_recv() { show |= ev == Event::ShowDashboard; }
+        let first = rx.recv_timeout(Duration::from_secs(3));
+        let mut changed = !matches!(first, Ok(ref ev) if *ev != Event::ConfigUpdated); // a timeout or a ConfigUpdated: the file may have changed
+        let mut show = matches!(first, Ok(Event::ShowDashboard));
+        while let Ok(ev) = rx.try_recv() { show |= ev == Event::ShowDashboard; changed |= ev == Event::ConfigUpdated; }
+        if changed { sh.refresh_cfg(&e); }
         if show { sh.send(UserEvent::Show); }
     }
 }
@@ -158,7 +165,7 @@ fn resave(sh: Arc<Shared>, path: PathBuf, label: &str, mut cfg: Config) {
 impl Backend for AppBackend {
     fn configured(&self) -> bool { self.is_configured() }
     fn snapshot(&self) -> Option<Snapshot> { self.sh.snap.lock().unwrap().clone() }
-    fn config(&self) -> Option<Config> { self.sh.engine().map(|e| e.current_config()).or_else(|| self.sh.loaded.lock().unwrap().clone()) }
+    fn config(&self) -> Option<Config> { self.sh.engine().and_then(|_| self.sh.cfg.lock().unwrap().clone()).or_else(|| self.sh.loaded.lock().unwrap().clone()) }
     fn logs(&self) -> Vec<LogEntry> { self.sh.engine().map(|e| e.core.events.entries()).unwrap_or_default() }
     fn startup_error(&self) -> Option<(String, String)> { self.sh.startup_error.lock().unwrap().clone() }
 
@@ -182,6 +189,7 @@ impl Backend for AppBackend {
         let project = match &req { Request::EvictNow { project } | Request::HydrateNow { project } | Request::Pin { project } | Request::Unpin { project } => project.clone(), _ => String::new() };
         std::thread::spawn(move || {
             let r = e.handle(req);
+            sh.refresh_cfg(&e);
             if !r.ok && !project.is_empty() { e.core.events.emit(Event::Error { project, message: r.detail.clone().or(r.error.clone()).unwrap_or_default(), code: r.code.clone().unwrap_or_else(|| "error".into()) }); }
             let n = notice(&label, r); sh.push(n);
         });
@@ -234,6 +242,7 @@ impl Backend for AppBackend {
             std::thread::spawn(move || {
                 let _g = sh.lang_save.lock().unwrap_or_else(|p| p.into_inner());
                 let n = notice("language", e.handle(Request::SaveConfig { config: Config { language: i18n::preference(), ..e.current_config() } }));
+                sh.refresh_cfg(&e);
                 if !n.ok { sh.push(n); }
             });
         }

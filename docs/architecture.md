@@ -45,7 +45,8 @@ This is the canonical contract of the workspace. Every crate talks to another on
 | EVICTED | scanner probe | indexer, parent listing | EVICTED | answered without restore |
 | EVICTED | daemon start (`restore_stubs`) | folder is a gate stub | EVICTED | nothing |
 | EVICTED | daemon start | folder missing, empty, or holding only the `.devcloud-stub` marker | EVICTED | remove the marker, install the gate stub; never LOCAL |
-| EVICTED | daemon start | folder holds user files | LOCAL | the folder is the live copy (restored by hand) |
+| EVICTED | daemon start | folder holds files matching `row.fingerprint` | LOCAL | the folder is the live copy (restored by hand) |
+| EVICTED | daemon start | folder holds stray files not matching `row.fingerprint` (e.g. written after reboot before stub mount) | EVICTED | move stray files to `.devcloud-staging/recovered/` (reported in Logs) and install the gate stub; never flip to LOCAL or overwrite the archive |
 | HYDRATING | activated | swap committed | LOCAL | fingerprint recorded; writes in the old stub moved in or to `recovered/` |
 | HYDRATING | failed | off-LAN / bad SHA / unmount error | EVICTED | sweep staging, stub stays, error returned at once |
 | HYDRATING | restart | dir stub, missing, empty, or marker-only | EVICTED | remove any leftover `.devcloud-stub` marker, re-install stub |
@@ -68,7 +69,7 @@ Offline CLI (no daemon) never changes a row to MIRRORING/EVICTING/EVICTED/HYDRAT
 | STARTING | start failed | save queued during `STARTING` | STARTING | take the queued save and run `resave` (writes config, starts the engine once, always emits the `save` notice so the Save button never hangs) |
 | START_FAILED | save settings | valid | STARTING | save config, start the engine once |
 | ONLINE / OFFLINE / PAUSED | cycle failed | e.g. `developer_root` briefly unreadable | same | log line + Error event; next tick (60 s) retries; the loop never ends on an error |
-| ONLINE | remote lost | | OFFLINE | in-flight mirror aborted, body untouched |
+| ONLINE | remote lost | | OFFLINE | in-flight mirror aborted, body untouched; background eviction walks skipped while offline (manual `EvictNow` still returns `RemoteUnreachable`) |
 | OFFLINE | remote back | | ONLINE (PAUSED if paused) | |
 | ONLINE / OFFLINE | pause / resume | | PAUSED / previous | restore stays active while paused |
 | any running | save settings | `developer_root` unchanged | same | hot reload |

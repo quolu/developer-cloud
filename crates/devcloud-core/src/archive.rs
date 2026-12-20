@@ -130,8 +130,12 @@ pub fn read_meta(remote: &Path, project: &str) -> Result<Option<Meta>> {
 
 /// Write the single latest archive. `still_unchanged` is called just before the rename; false aborts and drops the .tmp.
 pub fn write_archive(src: &Path, remote: &Path, project: &str, level: i32, still_unchanged: &dyn Fn() -> Result<bool>) -> Result<Option<Meta>> {
+    write_archive_with(src, remote, project, level, fingerprint(src)?, still_unchanged)
+}
+
+/// Same, for a caller that already fingerprinted `src` (fp, files, bytes): the tree is not walked a second time.
+pub fn write_archive_with(src: &Path, remote: &Path, project: &str, level: i32, (fp, files, bytes): (String, u64, u64), still_unchanged: &dyn Fn() -> Result<bool>) -> Result<Option<Meta>> {
     sweep_tmp(remote)?;
-    let (fp, files, bytes) = fingerprint(src)?;
     let (ap, mp) = (archive_path(remote, project), meta_path(remote, project));
     let (atmp, mtmp) = (tmp_of(&ap), tmp_of(&mp));
     let res = (|| -> Result<Option<Meta>> {

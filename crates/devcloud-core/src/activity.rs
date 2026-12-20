@@ -16,6 +16,11 @@ pub struct Row { pub name: String, pub state: State, pub last_active: u64, pub p
 
 pub struct Activity(Connection);
 
+const SELECT: &str = "SELECT name,state,last_active,pinned,fingerprint,remote_sha,remote_size,uncompressed_bytes FROM projects";
+fn row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
+    Ok(Row { name: r.get(0)?, state: State::p(&r.get::<_, String>(1)?), last_active: r.get::<_, i64>(2)? as u64, pinned: r.get::<_, i64>(3)? != 0, fingerprint: r.get(4)?, remote_sha: r.get(5)?, remote_size: r.get::<_, i64>(6)? as u64, uncompressed_bytes: r.get::<_, i64>(7)? as u64 })
+}
+
 impl Activity {
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
@@ -27,14 +32,12 @@ impl Activity {
         Ok(Self(c))
     }
     pub fn get(&self, n: &str) -> Result<Option<Row>> {
-        Ok(self.0.query_row("SELECT name,state,last_active,pinned,fingerprint,remote_sha,remote_size,uncompressed_bytes FROM projects WHERE name=?1", [n], |r| Ok(Row {
-            name: r.get(0)?, state: State::p(&r.get::<_, String>(1)?), last_active: r.get::<_, i64>(2)? as u64, pinned: r.get::<_, i64>(3)? != 0, fingerprint: r.get(4)?, remote_sha: r.get(5)?, remote_size: r.get::<_, i64>(6)? as u64, uncompressed_bytes: r.get::<_, i64>(7)? as u64,
-        })).optional()?)
+        Ok(self.0.query_row(&format!("{SELECT} WHERE name=?1"), [n], row).optional()?)
     }
     pub fn list(&self) -> Result<Vec<Row>> {
-        let mut st = self.0.prepare("SELECT name FROM projects ORDER BY name")?;
-        let names: Vec<String> = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
-        names.iter().map(|n| Ok(self.get(n)?.unwrap())).collect()
+        let mut st = self.0.prepare(&format!("{SELECT} ORDER BY name"))?;
+        let rows = st.query_map([], row)?.collect::<std::result::Result<_, _>>()?;
+        Ok(rows)
     }
     /// Insert as LOCAL (first seen = active now) if unknown.
     pub fn ensure(&self, n: &str, now: u64) -> Result<Row> {
