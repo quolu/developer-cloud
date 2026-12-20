@@ -39,7 +39,8 @@ pub struct LinuxGate {
 impl LinuxGate {
     /// A killed daemon leaves its FUSE mounts dead (ENOTCONN); detach those under `root` before anything stats or re-mounts them.
     pub fn new(root: &Path, ignore_comms: Vec<String>) -> Arc<Self> {
-        for mp in stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), root) { detach(&mp); }
+        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        for mp in stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), &root) { detach(&mp); }
         Arc::new(Self { mounts: Mutex::new(HashMap::new()), pending: Default::default(), hydrate: Arc::new(OnceLock::new()), ignore_comms })
     }
     pub fn bind(&self, f: HydrateFn) { let _ = self.hydrate.set(f); }
@@ -74,6 +75,7 @@ impl OsTransparentGate for LinuxGate {
     }
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
+        if self.pending.lock().unwrap().contains_key(dir) { return Ok(()); } // already restored and waiting for its swap: never the unregistered path below
         let m = self.mounts.lock().unwrap().remove(dir);
         if let Some(m) = &m {
             // Never stat or unmount the mount path here: this runs inside a FUSE request handler (single threaded session loop) and that
@@ -109,7 +111,11 @@ fn exchange(staged: &Path, dir: &Path) -> std::io::Result<()> {
 }
 
 /// True while /proc/mounts lists a devcloud FUSE mount at exactly `dir`.
-fn mounted(dir: &Path) -> bool { stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), dir).iter().any(|m| m == dir) }
+/// /proc/mounts names the real path, so a symlinked ancestor is resolved first (the parent only: `dir` itself is a mount and is never stat-ed).
+fn real_path(dir: &Path) -> PathBuf {
+    match (dir.parent().and_then(|p| p.canonicalize().ok()), dir.file_name()) { (Some(p), Some(n)) => p.join(n), _ => dir.to_path_buf() }
+}
+fn mounted(dir: &Path) -> bool { let real = real_path(dir); stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), &real).iter().any(|m| *m == real) }
 
 /// Retries a plain `fusermount3 -u` until it works (EBUSY while a request, a shell cwd or an open file holds the mount), then exchanges the staged dir in.
 /// Ends when the swap is done or the mount is gone; the daemon exiting ends it too (the mount dies with it, recover() keeps the staged dir's data).
@@ -119,13 +125,16 @@ fn spawn_swap(pending: Arc<Mutex<HashMap<PathBuf, PathBuf>>>, dir: PathBuf, stag
         loop {
             std::thread::sleep(wait);
             wait = (wait * 2).min(Duration::from_secs(1));
-            if !mounted(&dir) { break; }
-            let ok = std::process::Command::new("fusermount3").arg("-u").arg(&dir).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
-            if ok { break; }
-        }
-        match exchange(&staged, &dir) {
-            Ok(()) => { let _ = std::fs::remove_dir(&staged); trace(format!("swapped {} into place", dir.display())); }
-            Err(e) => trace(format!("swap {} failed: {e}", dir.display())),
+            if mounted(&dir) {
+                let ok = std::process::Command::new("fusermount3").arg("-u").arg(&dir).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+                if !ok { continue; }
+            }
+            match exchange(&staged, &dir) {
+                Ok(()) => { let _ = std::fs::remove_dir(&staged); trace(format!("swapped {} into place", dir.display())); break; }
+                // still mounted (a new holder, or the unmount has not settled): stay pending and retry
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) && mounted(&dir) => continue,
+                Err(e) => { trace(format!("swap {} failed: {e}", dir.display())); break; }
+            }
         }
         pending.lock().unwrap().remove(&dir);
     });

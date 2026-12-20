@@ -766,3 +766,43 @@ fn offline_cycle_skips_eviction_and_the_first_online_cycle_evicts() {
     let errs = e.core.cycle().unwrap();
     assert!(errs.is_empty());
 }
+
+/// DC-P3-01: a restart while a restore was still served from staging (LOCAL row, empty folder, non-empty `<p>.tmp` without an .extracting marker) finishes the swap.
+#[test]
+fn restart_with_pending_swap_completes_it_and_keeps_local() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.status().unwrap();
+    let staged = e.core.cfg.staging_dir().join("p1.tmp");
+    fs::create_dir_all(e.core.cfg.staging_dir()).unwrap();
+    fs::rename(e.root.join("p1"), &staged).unwrap();
+    fs::create_dir(e.root.join("p1")).unwrap(); // the dead mountpoint
+    let c = Core::new(e.core.cfg.clone(), Arc::new(MarkerGate)).unwrap();
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(e.root.join("p1/src/a.txt")).unwrap(), "hello");
+    assert!(!staged.exists());
+    assert!(!e.core.cfg.staging_dir().join("recovered").exists(), "nothing was moved to recovered/");
+}
+
+/// DC-P3-02: while the gate says the swap is pending, hydrate() leaves the LOCAL row and the staged tree alone; evict says the folder is in use.
+#[test]
+fn hydrate_and_evict_while_activation_is_pending_change_nothing() {
+    struct Pending;
+    impl OsTransparentGate for Pending {
+        fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+        fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+        fn is_stub(&self, _: &Path) -> bool { true }
+        fn activation_pending(&self, _: &Path) -> bool { true }
+    }
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.status().unwrap();
+    let staged = e.core.cfg.staging_dir().join("p1.tmp");
+    fs::create_dir_all(&staged).unwrap();
+    fs::write(staged.join("live.txt"), "live").unwrap();
+    let c = Core::offline(e.core.cfg.clone(), Some(Arc::new(Pending))).unwrap();
+    assert!(!c.hydrate("p1").unwrap());
+    assert_eq!(format!("{:?}", c.status().unwrap()[0].state), "Local");
+    assert_eq!(fs::read_to_string(staged.join("live.txt")).unwrap(), "live");
+    assert!(matches!(c.evict_at("p1", u64::MAX / 2), Err(Error::Unsafe { .. })));
+}
