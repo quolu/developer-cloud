@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 pub trait OsTransparentGate: Send + Sync {
     fn install_stub(&self, project_dir: &Path) -> Result<()>;
     /// Replace the stub with the fully staged native folder (same volume, atomic swap where the OS allows). Ok = the swap happened (the
-    /// commit point): the caller then treats the folder as restored and salvages anything left at `staged_dir`. Err = nothing was swapped.
+    /// commit point): the caller then treats the folder as restored and salvages anything left at `staged_dir`, unless `activation_pending` says the gate
+    /// still serves `staged_dir` and swaps it in later. Err = nothing was swapped.
     fn remove_stub_and_activate_local(&self, project_dir: &Path, staged_dir: &Path) -> Result<()>;
     fn is_stub(&self, project_dir: &Path) -> bool;
     /// Some(true) = this gate itself serves a stub at `project_dir` (its own registry, no filesystem access); None = it does not know.

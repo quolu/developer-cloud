@@ -24,6 +24,14 @@ impl OsTransparentGate for NoGate {
     fn is_stub(&self, _: &std::path::Path) -> bool { false }
 }
 
+/// `base` inside `dir`, or `base-1`, `base-2`, ...: the first name that is free, so two recoveries in one second never collide.
+fn unique_in(dir: &std::path::Path, base: &str) -> PathBuf {
+    let mut to = dir.join(base);
+    let mut n = 1;
+    while to.symlink_metadata().is_ok() { to = dir.join(format!("{base}-{n}")); n += 1; }
+    to
+}
+
 /// Removes the marker file of a marker-only folder (an offline stub, or a stub that never mounted) so the folder is really empty.
 fn clear_marker(dir: &std::path::Path) { let _ = fs::remove_file(dir.join(crate::gate::STUB_MARKER)); }
 
@@ -215,6 +223,25 @@ impl Core {
     pub fn recover(&self) -> Result<()> {
         // An eviction that died after moving the body aside but before the stub was usable: the aside copy is the only whole local body, put it back BEFORE sweeping *.tmp.
         let rows = self.db().list()?; // released before set_state below: the DB mutex is not re-entrant
+        // A restart while the gate still served the restored tree from staging (Linux activation_pending): `<p>.tmp` without an `.extracting` marker is the live tree.
+        // Finish the swap BEFORE keep_leftover/sweep, so the folder is never left empty under a LOCAL row (the next mirror would overwrite the archive).
+        for r in &rows {
+            if !matches!(r.state, State::Local | State::Hydrating) || self.gate.fills_in_place() { continue; }
+            let (dir, staged) = (self.cfg.project_dir(&r.name), staged_path(&self.cfg.staging_dir(), &r.name));
+            if !staged.is_dir() || dir_is_empty(&staged) || self.cfg.staging_dir().join(format!("{}.extracting", r.name)).exists() { continue; }
+            if dir.exists() && !dir_is_empty(&dir) {
+                // the folder gained files after the mount died: they are kept in recovered/ only when staging is provably the restored tree
+                if self.gate.is_stub(&dir) || archive::fingerprint(&staged).map(|f| f.0 != r.fingerprint).unwrap_or(true) { continue; }
+                let rec = self.cfg.staging_dir().join("recovered");
+                fs::create_dir_all(&rec)?;
+                let to = unique_in(&rec, &format!("{}-{}-stray", r.name, now()));
+                move_noreplace(&dir, &to)?;
+                self.events.emit(Event::Error { project: r.name.clone(), message: to.display().to_string(), code: "recovered".into() });
+            } else if dir.exists() { clear_marker(&dir); fs::remove_dir(&dir)?; }
+            fs::rename(&staged, &dir)?;
+            self.set_state(&r.name, State::Local)?;
+        }
+        let rows = self.db().list()?;
         for r in rows {
             let dir = self.cfg.project_dir(&r.name);
             let aside = self.cfg.staging_dir().join(format!("{}.evict.tmp", r.name));
@@ -236,6 +263,16 @@ impl Core {
                 State::Evicting | State::Hydrating => {
                     // Local body is either still whole (delete had not begun) or already gone; the archive is the source of truth only if the folder is empty/stub.
                     if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { if !self.gate.is_stub(&dir) { clear_marker(&dir); } self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
+                    // a HYDRATING row over files: the restored tree (LOCAL) or only what was written after the restart before the stub mounted (kept in recovered/, EVICTED)
+                    else if r.state == State::Hydrating && !self.gate.fills_in_place() && archive::fingerprint(&dir).map(|f| f.0 != r.fingerprint).unwrap_or(false) {
+                        let rec = self.cfg.staging_dir().join("recovered");
+                        fs::create_dir_all(&rec)?;
+                        let to = unique_in(&rec, &format!("{}-{}-stray", r.name, now()));
+                        move_noreplace(&dir, &to)?;
+                        self.events.emit(Event::Error { project: r.name.clone(), message: to.display().to_string(), code: "recovered".into() });
+                        self.gate.install_stub(&dir)?;
+                        self.set_state(&r.name, State::Evicted)?;
+                    }
                     else { self.set_state(&r.name, State::Local)?; }
                 }
                 // a LOCAL row whose folder is still a stub holds the data of a restore cut off before settle(): finish it
@@ -259,7 +296,7 @@ impl Core {
                     // Stray files (written after reboot before the stub mounted) are not the archived body: keep them in recovered/, never delete, never overwrite the archive.
                     let rec = self.cfg.staging_dir().join("recovered");
                     fs::create_dir_all(&rec)?;
-                    let to = rec.join(format!("{}-{}-stray", r.name, now()));
+                    let to = unique_in(&rec, &format!("{}-{}-stray", r.name, now()));
                     move_noreplace(&dir, &to)?;
                     self.events.emit(Event::Error { project: r.name.clone(), message: to.display().to_string(), code: "recovered".into() });
                 } else { clear_marker(&dir); } // a marker-only folder is no stub of this gate: the gate stub replaces it
@@ -345,8 +382,9 @@ impl Core {
         let row = self.row(project)?;
         if row.state != State::Local || row.pinned || at < row.last_active + self.hot().idle_secs { return Ok(false); }
         let dir = self.cfg.project_dir(project);
-        if self.gate.activation_pending(&dir) { return Ok(false); } // the restore's swap is still outstanding: the folder is still the gate's mount
         let unsafe_ = |reason: String| Error::Unsafe { project: project.into(), reason };
+        // the restore's swap is still outstanding: the folder is still the gate's mount, so it is "in use" like a busy folder
+        if self.gate.activation_pending(&dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_("the restore is still being put in place".into())); }
         // A busy folder is in use right now: restart its idle window instead of evicting it the moment the editor closes.
         if let Err(r) = self.guard.read().unwrap().check(project, &dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_(r)); }
         // Nothing writes last_active while a project is edited, so the newest mtime in the tree is the activity evidence.
@@ -374,7 +412,7 @@ impl Core {
         if archive::fingerprint(&aside).map(|f| f.0).ok().as_deref() != Some(self.row(project)?.fingerprint.as_str()) {
             let rec = self.cfg.staging_dir().join("recovered");
             fs::create_dir_all(&rec)?;
-            let to = rec.join(format!("{project}-{}-evict", now()));
+            let to = unique_in(&rec, &format!("{project}-{}-evict", now()));
             move_noreplace(&aside, &to)?;
             self.events.emit(Event::Error { project: project.into(), message: to.display().to_string(), code: "recovered_changed".into() }); // not "written during the restore" (RC13 R2)
             return Ok(true);
@@ -402,6 +440,7 @@ impl Core {
     fn hydrate_locked(&self, project: &str) -> Result<bool> {
         let dir = self.cfg.project_dir(project);
         let row = self.row(project)?;
+        if row.state == State::Local && self.gate.activation_pending(&dir) { self.db().touch(project, now())?; return Ok(false); } // already restored; the gate swaps it in by itself
         if row.state == State::Local && self.gate.is_stub(&dir) { self.gate.settle(&dir)?; } // an earlier restore was cut off before the folder became native
         if row.state == State::Local && !self.gate.is_stub(&dir) { self.db().touch(project, now())?; return Ok(false); }
         // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
