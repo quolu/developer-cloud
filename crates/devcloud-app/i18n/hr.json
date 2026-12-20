@@ -132,6 +132,7 @@
  "err.io": "Radnja s datotekom nije uspjela: {detail}",
  "err.checksum": "Arhiva nije prošla provjeru cjelovitosti, pa ništa nije promijenjeno ({detail}).",
  "err.unsafe": "Ova se mapa trenutačno ne može sigurno premjestiti jer je nešto još koristi.",
+ "err.archive_changed": "Arhiva na dijeljenoj mapi promijenila se od zadnjeg zrcaljenja; vraćena je novija arhiva.",
  "err.generic": "Nešto je pošlo po zlu: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

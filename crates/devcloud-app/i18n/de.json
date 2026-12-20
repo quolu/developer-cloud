@@ -132,6 +132,7 @@
  "err.io": "Ein Dateivorgang ist fehlgeschlagen: {detail}",
  "err.checksum": "Das Archiv hat die Integritätsprüfung nicht bestanden, daher wurde nichts geändert ({detail}).",
  "err.unsafe": "Dieser Ordner kann gerade nicht sicher verschoben werden, weil er noch verwendet wird.",
+ "err.archive_changed": "Das Archiv auf der Freigabe hat sich seit der letzten Spiegelung geändert; das neuere Archiv wurde wiederhergestellt.",
  "err.generic": "Etwas ist schiefgelaufen: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

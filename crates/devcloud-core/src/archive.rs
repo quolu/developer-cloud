@@ -57,17 +57,14 @@ fn hash_file(p: &Path) -> io::Result<(String, u64)> {
     Ok((hex::encode(r.h.finalize()), r.n))
 }
 
-/// Remove interrupted *.tmp files under a directory (remote host dir or staging dir).
+/// Remove the interrupted archive writes of `write_archive` (`*.tar.zst.tmp`, `*.meta.json.tmp`) under the remote host dir. Only regular files: a directory or any other `*.tmp` on the share is not ours.
 pub fn sweep_tmp(dir: &Path) -> Result<usize> {
     let mut n = 0;
     let rd = match fs::read_dir(dir) { Ok(r) => r, Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0), Err(e) => return Err(e.into()) };
     for e in rd {
         let e = e?;
-        if e.file_name().to_string_lossy().ends_with(".tmp") {
-            let p = e.path();
-            if e.file_type()?.is_dir() { fs::remove_dir_all(&p)?; } else { fs::remove_file(&p)?; }
-            n += 1;
-        }
+        let name = e.file_name().to_string_lossy().into_owned();
+        if (name.ends_with(".tar.zst.tmp") || name.ends_with(".meta.json.tmp")) && e.file_type()?.is_file() { fs::remove_file(e.path())?; n += 1; }
     }
     Ok(n)
 }
@@ -186,4 +183,20 @@ pub fn extract_verified(remote: &Path, project: &str, dest: &Path) -> Result<Met
     })();
     if res.is_err() { let _ = fs::remove_dir_all(dest); }
     res.map(|_| meta)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sweep_tmp_removes_only_archive_write_files() {
+        let t = tempfile::tempdir().unwrap();
+        let d = t.path();
+        for f in ["a.tar.zst.tmp", "a.meta.json.tmp", "other.tmp", "a.tar.zst"] { std::fs::write(d.join(f), "x").unwrap(); }
+        for sub in ["keep.tmp", "x.tar.zst.tmp", "y.meta.json.tmp"] { std::fs::create_dir(d.join(sub)).unwrap(); std::fs::write(d.join(sub).join("f"), "x").unwrap(); }
+        assert_eq!(super::sweep_tmp(d).unwrap(), 2);
+        let mut left: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, ["a.tar.zst", "keep.tmp", "other.tmp", "x.tar.zst.tmp", "y.meta.json.tmp"]);
+        assert!(d.join("x.tar.zst.tmp/f").exists());
+    }
 }

@@ -132,6 +132,7 @@
  "err.io": "Operace se souborem selhala: {detail}",
  "err.checksum": "Archiv neprošel kontrolou integrity, takže se nic nezměnilo ({detail}).",
  "err.unsafe": "Tuto složku teď nelze bezpečně přesunout, protože ji ještě něco používá.",
+ "err.archive_changed": "Archiv na sdílené složce se od posledního zrcadlení změnil; byl obnoven novější archiv.",
  "err.generic": "Něco se pokazilo: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

@@ -132,6 +132,7 @@
  "err.io": "Operacja na plikach nie powiodła się: {detail}",
  "err.checksum": "Archiwum nie przeszło kontroli integralności, więc nic nie zostało zmienione ({detail}).",
  "err.unsafe": "Tego folderu nie można teraz bezpiecznie przenieść, ponieważ coś nadal go używa.",
+ "err.archive_changed": "Archiwum w udziale zmieniło się od ostatniego lustra; przywrócono nowsze archiwum.",
  "err.generic": "Coś poszło nie tak: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

@@ -132,6 +132,7 @@
  "err.io": "O operațiune cu fișiere a eșuat: {detail}",
  "err.checksum": "Arhiva nu a trecut verificarea de integritate, deci nu s-a modificat nimic ({detail}).",
  "err.unsafe": "Acest dosar nu poate fi mutat în siguranță acum, deoarece ceva îl mai folosește.",
+ "err.archive_changed": "Arhiva de pe partajare s-a schimbat de la ultima oglindire; a fost restaurată arhiva mai nouă.",
  "err.generic": "Ceva nu a mers bine: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

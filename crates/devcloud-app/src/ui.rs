@@ -191,7 +191,7 @@ pub fn localize(code: &str, detail: &str) -> String {
         "roots_required" => t("err.roots_required"), "root_is_home" => t("err.root_is_home"), "roots_overlap" => t("err.roots_overlap"), "idle_zero" => t("err.idle_zero"), "zstd_range" => t("err.zstd_range"),
         "archive_empty" => t("err.archive_empty"), "archive_missing" => t("err.archive_missing"), "mountpoint_required" => t("err.mountpoint_required"), "share_url_invalid" => t("err.share_url_invalid"),
         "fuse_missing" => t("err.fuse_missing"), "changed" => t("err.changed"), "not_local" => t("err.not_local"), "socket_path" => t("err.socket_path"), "local_network" => tf("err.local_network", &[("detail", &if detail.is_empty() { String::new() } else { format!(" ({detail})") })]), "state" => tf("err.state", &d), "config" => tf("err.config", &d), "db" => tf("err.db", &d), "json" => tf("err.json", &d),
-        "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"), "secret_store" => t("err.secret_store"),
+        "remote_unreachable" => tf("err.remote_unreachable", &d), "io" => tf("err.io", &d), "checksum" => tf("err.checksum", &d), "unsafe" => t("err.unsafe"), "archive_changed" => t("err.archive_changed"), "secret_store" => t("err.secret_store"),
         _ => tf("err.generic", &d),
     }
 }

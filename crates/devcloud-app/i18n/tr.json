@@ -132,6 +132,7 @@
  "err.io": "Bir dosya işlemi başarısız oldu: {detail}",
  "err.checksum": "Arşiv bütünlük denetiminden geçemedi, bu yüzden hiçbir şey değiştirilmedi ({detail}).",
  "err.unsafe": "Bu klasör şu anda güvenle taşınamaz, çünkü bir şey hâlâ onu kullanıyor.",
+ "err.archive_changed": "Paylaşımdaki arşiv son yansıtmadan beri değişti; daha yeni arşiv geri yüklendi.",
  "err.generic": "Bir şeyler ters gitti: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

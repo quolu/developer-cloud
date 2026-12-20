@@ -132,6 +132,7 @@
  "err.io": "Operasi fail gagal: {detail}",
  "err.checksum": "Arkib gagal pemeriksaan integriti, jadi tiada apa-apa yang diubah ({detail}).",
  "err.unsafe": "Folder ini tidak boleh dipindahkan dengan selamat sekarang kerana masih digunakan.",
+ "err.archive_changed": "Arkib pada kongsian berubah sejak cermin terakhir; arkib yang lebih baharu telah dipulihkan.",
  "err.generic": "Sesuatu telah berlaku: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

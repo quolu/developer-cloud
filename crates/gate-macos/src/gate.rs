@@ -1,8 +1,8 @@
 use crate::guard;
-use devcloud_core::{gate::OsTransparentGate, Error, Result};
+use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, Error, Result};
 use std::collections::HashMap;
 use std::ffi::CString;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -40,7 +40,12 @@ impl MacGate {
         trace(format!("http server on 127.0.0.1:{port}"));
         let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), secret });
         let s = shared.clone();
-        std::thread::spawn(move || for c in l.incoming().flatten() { let s = s.clone(); std::thread::spawn(move || serve_conn(c, s)); });
+        let limit = ConnLimit::default();
+        std::thread::spawn(move || for c in l.incoming().flatten() {
+            let Some(slot) = limit.try_acquire(guard::MAX_CONNS) else { continue }; // over the cap: `c` drops, the peer sees a closed connection
+            let s = s.clone();
+            std::thread::spawn(move || { let _slot = slot; serve_conn(c, s) });
+        });
         Ok(Arc::new(Self { shared, port }))
     }
     pub fn bind(&self, f: HydrateFn) { let _ = self.shared.hydrate.set(f); }
@@ -137,17 +142,6 @@ impl OsTransparentGate for MacGate {
 fn pct(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
-fn unpct(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut o = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() { if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) { o.push(v); i += 3; continue; } }
-        o.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&o).into_owned()
-}
 fn xml(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
 
 fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32, u32) {
@@ -181,33 +175,34 @@ fn send(w: &mut TcpStream, code: u16, reason: &str, ctype: &str, extra: &[(&str,
 }
 
 fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
-    let _ = c.set_read_timeout(Some(Duration::from_secs(600)));
-    let mut w = match c.try_clone() { Ok(w) => w, Err(_) => return };
+    let (mut w, t) = match (c.try_clone(), c.try_clone()) { (Ok(w), Ok(t)) => (w, t), _ => return };
     let mut r = BufReader::new(c);
+    let refuse = |w: &mut TcpStream, code: u16, reason: &str| { let _ = send(w, code, reason, "text/plain", &close_hdr(true), b"", false); };
     loop {
-        let mut line = String::new();
-        if r.read_line(&mut line).unwrap_or(0) == 0 { return; }
-        let mut it = line.split_whitespace();
-        let (method, target) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("/").to_string());
-        let (mut len, mut depth, mut auth) = (0usize, "1".to_string(), None::<String>);
-        loop {
-            let mut h = String::new();
-            if r.read_line(&mut h).unwrap_or(0) == 0 { return; }
-            let h = h.trim_end();
-            if h.is_empty() { break; }
-            if let Some((k, v)) = h.split_once(':') { match k.to_ascii_lowercase().as_str() { "content-length" => len = v.trim().parse().unwrap_or(0), "depth" => depth = v.trim().to_string(), "authorization" => auth = Some(v.trim().to_string()), _ => {} } }
+        // Nothing is read for long, allocated or looked up before the secret is proven: a peer without it gets a few seconds and one 401.
+        let _ = t.set_read_timeout(Some(guard::PRE_AUTH_TIMEOUT));
+        let head = match guard::read_head(&mut r) {
+            Ok(h) => h,
+            Err(guard::HeadError::TooLarge(431)) => return refuse(&mut w, 431, "Request Header Fields Too Large"),
+            Err(guard::HeadError::TooLarge(code)) => return refuse(&mut w, code, "Bad Request"),
+            Err(_) => return,
+        };
+        if !guard::authorized(head.auth.as_deref(), &sh.secret) {
+            let _ = send(&mut w, 401, "Unauthorized", "text/plain", &[("WWW-Authenticate", "Basic realm=\"devcloud\"".into()), ("Connection", "close".into())], b"", head.method == "HEAD");
+            return;
         }
-        let mut body = vec![0u8; len];
+        let _ = t.set_read_timeout(Some(Duration::from_secs(600)));
+        if head.len > guard::MAX_BODY { return refuse(&mut w, 413, "Payload Too Large"); }
+        let mut body = vec![0u8; head.len as usize];
         if r.read_exact(&mut body).is_err() { return; }
-        let path = unpct(target.split('?').next().unwrap_or("/"));
+        let (method, depth, len) = (head.method, head.depth, head.len);
+        let path = guard::unpct(head.target.split('?').next().unwrap_or("/"));
         let mut parts = path.trim_start_matches('/').splitn(2, '/');
         let (name, rel) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").trim_end_matches('/').to_string());
         let safe = guard::safe_rel(&rel);
-        let authed = guard::authorized(auth.as_deref(), &sh.secret);
-        let proj = if authed { sh.projects.lock().unwrap().get(&name).cloned() } else { None };
+        let proj = sh.projects.lock().unwrap().get(&name).cloned();
         trace(format!("req {method} {path} depth={depth} len={len}"));
         let res = (|| -> std::io::Result<()> {
-            if !authed { return send(&mut w, 401, "Unauthorized", "text/plain", &[("WWW-Authenticate", "Basic realm=\"devcloud\"".into())], b"", method == "HEAD"); }
             if method == "OPTIONS" { return send(&mut w, 200, "OK", "text/plain", &[("DAV", "1".into()), ("Allow", "OPTIONS, PROPFIND, GET, HEAD".into())], b"", false); }
             let Some(p) = proj.clone() else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
             *p.last.lock().unwrap() = std::time::Instant::now();

@@ -132,6 +132,7 @@
  "err.io": "Operasi file gagal: {detail}",
  "err.checksum": "Arsip gagal dalam pemeriksaan integritas, sehingga tidak ada yang diubah ({detail}).",
  "err.unsafe": "Folder ini tidak dapat dipindahkan dengan aman sekarang karena masih digunakan.",
+ "err.archive_changed": "Arsip di folder bersama berubah sejak mirror terakhir; arsip yang lebih baru telah dipulihkan.",
  "err.generic": "Terjadi kesalahan: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

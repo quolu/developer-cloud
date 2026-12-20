@@ -132,6 +132,7 @@
  "err.io": "Ha fallat una operació amb fitxers: {detail}",
  "err.checksum": "L'arxiu no ha superat la comprovació d'integritat, així que no s'ha canviat res ({detail}).",
  "err.unsafe": "Ara mateix aquesta carpeta no es pot traslladar de manera segura perquè encara s'està usant.",
+ "err.archive_changed": "L'arxiu de la compartició ha canviat des de l'últim mirall; s'ha restaurat l'arxiu més recent.",
  "err.generic": "Alguna cosa ha anat malament: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

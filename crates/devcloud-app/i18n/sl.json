@@ -132,6 +132,7 @@
  "err.io": "Datotečna operacija ni uspela: {detail}",
  "err.checksum": "Arhiv ni prestal preverjanja celovitosti, zato se ni nič spremenilo ({detail}).",
  "err.unsafe": "Te mape trenutno ni mogoče varno premakniti, ker jo nekaj še uporablja.",
+ "err.archive_changed": "Arhiv v skupni rabi se je od zadnjega zrcaljenja spremenil; obnovljen je novejši arhiv.",
  "err.generic": "Nekaj je šlo narobe: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

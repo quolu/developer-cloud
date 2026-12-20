@@ -132,6 +132,7 @@
  "err.io": "Uma operação de arquivo falhou: {detail}",
  "err.checksum": "O arquivo não passou na verificação de integridade, então nada foi alterado ({detail}).",
  "err.unsafe": "Esta pasta não pode ser movida com segurança agora, porque algo ainda a está usando.",
+ "err.archive_changed": "O arquivo no compartilhamento mudou desde o último espelhamento; o arquivo mais recente foi restaurado.",
  "err.generic": "Algo deu errado: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

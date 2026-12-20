@@ -132,6 +132,7 @@
  "err.io": "Een bestandsbewerking is mislukt: {detail}",
  "err.checksum": "Het archief is niet door de integriteitscontrole gekomen, dus er is niets gewijzigd ({detail}).",
  "err.unsafe": "Deze map kan nu niet veilig worden verplaatst, omdat iets hem nog gebruikt.",
+ "err.archive_changed": "Het archief op de share is veranderd sinds de laatste spiegeling; het nieuwere archief is hersteld.",
  "err.generic": "Er is iets misgegaan: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

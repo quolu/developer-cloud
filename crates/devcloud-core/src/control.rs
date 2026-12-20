@@ -6,9 +6,9 @@ use crate::core::{Core, Snapshot};
 use crate::events::Event;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex};
+use std::sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +51,41 @@ impl Response {
     fn err(code: &str, m: impl ToString) -> Self { let m = m.to_string(); Self { ok: false, detail: Some(m.clone()), error: Some(m), code: Some(code.into()), data: None } }
     fn from<T: Serialize>(r: Result<T>) -> Self { match r { Ok(v) => Self::ok(v), Err(e) => { let mut r = Self::err(e.code(), &e); r.detail = Some(e.detail()); r } } }
 }
+
+/// Pre-auth limits of a loopback listener (SEC-258): a peer that has not proven itself gets a few seconds, a few hundred bytes and one of a fixed number of threads.
+pub const MAX_CONNS: usize = 64;
+pub const PRE_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_TOKEN_LINE: usize = 256;
+const MAX_REQUEST_LINE: usize = 1 << 20;
+
+/// One line without its `\n`, at most `max` bytes: never buffers more than `max + 1`. None = end of input before any byte; a longer line is `InvalidData`; a read timeout is the reader's own error.
+pub fn read_line_bounded<R: BufRead>(r: &mut R, max: usize) -> std::io::Result<Option<String>> {
+    let mut b = Vec::new();
+    (&mut *r).take(max as u64 + 1).read_until(b'\n', &mut b)?;
+    if b.is_empty() { return Ok(None); }
+    if b.last() == Some(&b'\n') { b.pop(); } else if b.len() > max { return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long")); }
+    Ok(Some(String::from_utf8_lossy(&b).into_owned()))
+}
+
+/// Equality that does not stop at the first differing byte (a length difference is not secret).
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool { a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0 }
+
+/// True when the first line of the connection is exactly `token`.
+fn token_ok<R: BufRead>(r: &mut R, token: &str) -> bool {
+    matches!(read_line_bounded(r, MAX_TOKEN_LINE), Ok(Some(l)) if ct_eq(l.trim().as_bytes(), token.as_bytes()))
+}
+
+/// Counts live connection threads: `try_acquire` fails at `max` (the caller drops the connection), the slot frees when it is dropped.
+#[derive(Clone, Default)]
+pub struct ConnLimit(Arc<AtomicUsize>);
+pub struct ConnSlot(Arc<AtomicUsize>);
+impl ConnLimit {
+    pub fn try_acquire(&self, max: usize) -> Option<ConnSlot> {
+        if self.0.fetch_add(1, Ordering::SeqCst) >= max { self.0.fetch_sub(1, Ordering::SeqCst); return None; }
+        Some(ConnSlot(self.0.clone()))
+    }
+}
+impl Drop for ConnSlot { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::SeqCst); } }
 
 type AutostartFn = Box<dyn Fn(bool) -> Result<()> + Send + Sync>;
 
@@ -165,22 +200,27 @@ impl Engine {
     pub fn serve_ipc(self: &Arc<Self>) -> Result<()> {
         let l = transport::bind(&self.core.cfg.state_dir)?;
         let me = self.clone();
+        let limit = ConnLimit::default();
         std::thread::spawn(move || loop {
             let Ok(conn) = l.accept() else { continue };
+            let Some(slot) = limit.try_acquire(MAX_CONNS) else { continue }; // over the cap: `conn` drops, the peer sees a closed connection
             let me = me.clone();
-            std::thread::spawn(move || me.serve_conn(conn));
+            std::thread::spawn(move || { let _slot = slot; me.serve_conn(conn) });
         });
         Ok(())
     }
 
     fn serve_conn(&self, mut conn: transport::Conn) {
         let Ok(mut w) = conn.writer() else { return };
+        let set_timeout = conn.timeout_setter();
         let mut r = BufReader::new(conn.reader());
-        let mut line = String::new();
-        if conn.token().map_or(false, |t| { let mut l = String::new(); r.read_line(&mut l).is_err() || l.trim() != t }) { return; }
+        if let Some(t) = conn.token() {
+            set_timeout(Some(PRE_AUTH_TIMEOUT));
+            if !token_ok(&mut r, &t) { return; }
+            set_timeout(None); // SubscribeEvents waits for events without limit
+        }
         loop {
-            line.clear();
-            if r.read_line(&mut line).unwrap_or(0) == 0 { return; }
+            let Ok(Some(line)) = read_line_bounded(&mut r, MAX_REQUEST_LINE) else { return };
             let send = |w: &mut dyn Write, v: &serde_json::Value| writeln!(w, "{v}").and_then(|_| w.flush());
             match serde_json::from_str::<Request>(&line) {
                 Ok(Request::SubscribeEvents) => {
@@ -305,5 +345,62 @@ mod transport {
         let mut c = TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().map_err(|_| Error::State("bad port".into()))?, Duration::from_secs(2))?;
         writeln!(c, "{tok}")?;
         Ok(Conn(c, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn ct_eq_equal_unequal_and_different_length() {
+        assert!(ct_eq(b"abc123", b"abc123"));
+        assert!(ct_eq(b"", b""));
+        assert!(!ct_eq(b"abc123", b"abc124"));
+        assert!(!ct_eq(b"abc123", b"abc12"));
+        assert!(!ct_eq(b"abc", b"abc123"));
+    }
+
+    #[test]
+    fn bounded_line_accepts_the_limit_and_refuses_one_more() {
+        let mut ok = Cursor::new(format!("{}\nnext\n", "a".repeat(8)));
+        assert_eq!(read_line_bounded(&mut ok, 8).unwrap().as_deref(), Some("a".repeat(8).as_str()));
+        assert_eq!(read_line_bounded(&mut ok, 8).unwrap().as_deref(), Some("next"));
+        assert!(read_line_bounded(&mut ok, 8).unwrap().is_none());
+        let mut long = Cursor::new(format!("{}\n", "a".repeat(9)));
+        assert_eq!(read_line_bounded(&mut long, 8).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+        let mut endless = Cursor::new(vec![b'a'; 1 << 20]); // no newline at all: stops after max + 1 bytes
+        assert!(read_line_bounded(&mut endless, 8).is_err());
+        assert_eq!(endless.position(), 9);
+    }
+
+    #[test]
+    fn token_must_match_exactly_and_fit() {
+        assert!(token_ok(&mut Cursor::new("s3cret\n"), "s3cret"));
+        assert!(token_ok(&mut Cursor::new("s3cret\r\n"), "s3cret"));
+        for bad in ["s3cre\n", "s3cret2\n", "\n", ""] { assert!(!token_ok(&mut Cursor::new(bad), "s3cret"), "{bad:?}"); }
+        assert!(!token_ok(&mut Cursor::new("x".repeat(100_000)), "s3cret"));
+    }
+
+    #[test]
+    fn silent_peer_is_dropped_by_the_pre_auth_timeout() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let _c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap(); // connects, sends nothing
+        let (s, _) = l.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let t = std::time::Instant::now();
+        assert!(!token_ok(&mut BufReader::new(s), "s3cret"));
+        assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn conn_limit_refuses_past_max_and_frees_on_drop() {
+        let l = ConnLimit::default();
+        let a = l.try_acquire(2).unwrap();
+        let _b = l.try_acquire(2).unwrap();
+        assert!(l.try_acquire(2).is_none());
+        drop(a);
+        assert!(l.try_acquire(2).is_some());
     }
 }

@@ -132,6 +132,7 @@
  "err.io": "Un'operazione sui file non è riuscita: {detail}",
  "err.checksum": "L'archivio non ha superato il controllo di integrità, quindi non è stato modificato nulla ({detail}).",
  "err.unsafe": "Al momento questa cartella non può essere spostata in sicurezza perché qualcosa la sta ancora usando.",
+ "err.archive_changed": "L'archivio sulla condivisione è cambiato dall'ultima copia; è stato ripristinato l'archivio più recente.",
  "err.generic": "Qualcosa è andato storto: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

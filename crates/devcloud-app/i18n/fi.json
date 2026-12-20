@@ -132,6 +132,7 @@
  "err.io": "Tiedostotoiminto epäonnistui: {detail}",
  "err.checksum": "Arkisto ei läpäissyt eheystarkistusta, joten mitään ei muutettu ({detail}).",
  "err.unsafe": "Tätä kansiota ei voi siirtää turvallisesti juuri nyt, koska jokin käyttää sitä vielä.",
+ "err.archive_changed": "Jaon arkisto on muuttunut viimeisen peilauksen jälkeen; uudempi arkisto palautettiin.",
  "err.generic": "Jokin meni pieleen: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

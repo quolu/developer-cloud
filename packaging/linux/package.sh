@@ -3,7 +3,7 @@
 # Building needs no GTK/WebKit/AppIndicator headers; running needs fuse3 (fusermount3) and, for the tray, a StatusNotifier host (KDE, GNOME with the AppIndicator extension, ...).
 set -eu
 cd "$(dirname "$0")/../.."
-cargo build --release -p devcloud-app -p devcloud
+cargo build --release --locked -p devcloud-app -p devcloud
 V=$(cargo pkgid -p devcloud-app | sed 's/.*[#@]//'); A=$(uname -m); N=developer-cloud-$V-linux-$A
 D=dist/$N; rm -rf "$D"; mkdir -p "$D"
 cp target/release/devcloud-app target/release/devcloud LICENSE packaging/notices/* packaging/linux/devcloud.service "$D/"
