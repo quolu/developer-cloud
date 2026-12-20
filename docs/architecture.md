@@ -18,7 +18,7 @@ This is the canonical contract of the workspace. Every crate talks to another on
 | P3 RemoteArchiveStorage | any mounted directory or SMB share -> `devcloud-core` | read/write/rename/delete of `<project>.tar.zst` and `<project>.meta.json` in `remote_root`; `test_remote` writes, reads back and deletes `.devcloud-probe-<nonce>`; optional `[mount]` re-mount (macOS `mount_smbfs` over a pty, Linux `gio mount`, Windows UNC) | the share owns availability; the core owns its objects | Unreachable (5 s probe): mirror/evict abort, local body untouched, next cycle retries. One latest copy, no history. |
 | P4 HostCredentialStore | OS secret store -> `devcloud-app` (write) and `devcloud-core::mount` (read) | entry service `devcloud-smb:<host>`, account `<user>`; `store`/`has`/`get`/`delete`. `<host>` and `<user>` are always trimmed by the one key function every caller uses. | the user's login keychain / Credential Manager / Secret Service | Missing or locked store: the mount reports `credentials needed`; local folders stay untouched. Never in config.toml, state.sqlite, argv or logs. |
 | P5 AppControlPort | running daemon (app or `devcloud serve`) -> app window, CLI | JSON lines over `<state_dir>/control.sock` (0600, Unix) or `127.0.0.1:<port>` + per-user token file (Windows). Ops: Ping, ShowDashboard, GetSnapshot, SubscribeEvents, Pin, Unpin, EvictNow, HydrateNow, SetPaused, GetConfig, TestRemote, SaveConfig, RestoreAllAndSave, SetAutostart, GetLogs, Shutdown. `Ping` and `ShowDashboard` answer whether the daemon has a window. | the running daemon | No daemon: the CLI runs `status`, `pin`, `unpin`, `mirror`, `pause`, `resume` on `Core::offline`; `evict` and `hydrate` exit with a usage error that says they need the app or `devcloud serve`. |
-| P6 OsDesktopIntegration | `devcloud-app` platform modules -> UI | tray status, folder picker, open in file manager, autostart on/off, P4 writes | desktop session, autostart entry | No tray host: the app keeps running with window + IPC. |
+| P6 OsDesktopIntegration | `devcloud-app` platform modules -> UI | tray status, folder picker, open in file manager, autostart on/off (also cleans up any v1 headless service/agent/task on Linux, macOS, and Windows), P4 writes | desktop session, autostart entry | No tray host: the app keeps running with window + IPC. |
 
 ### P1 on macOS: the loopback WebDAV listener
 
@@ -39,8 +39,8 @@ This is the canonical contract of the workspace. Every crate talks to another on
 | EVICTING | stub installed | aside fingerprint == row | EVICTED | delete aside |
 | EVICTING | stub installed | aside changed after the archive | EVICTED | move aside to `recovered/`, never delete |
 | EVICTING | stub failed | | LOCAL | rename aside back |
-| EVICTING | restart | aside exists, dir empty/missing | LOCAL | restore aside before any `.tmp` sweep |
-| EVICTING | restart | no aside, dir stub/missing/empty | EVICTED | re-install stub |
+| EVICTING | restart | aside exists, dir missing, empty, or marker-only | LOCAL | remove any leftover `.devcloud-stub` marker and empty dir, restore aside before any `.tmp` sweep |
+| EVICTING | restart | no aside, dir stub, missing, empty, or marker-only | EVICTED | remove any leftover `.devcloud-stub` marker, re-install stub |
 | EVICTED | caller access / Restore | non-scanner caller or user | HYDRATING | single flight, remote up, extract to `<p>.tmp` with SHA-256 |
 | EVICTED | scanner probe | indexer, parent listing | EVICTED | answered without restore |
 | EVICTED | daemon start (`restore_stubs`) | folder is a gate stub | EVICTED | nothing |
@@ -48,7 +48,7 @@ This is the canonical contract of the workspace. Every crate talks to another on
 | EVICTED | daemon start | folder holds user files | LOCAL | the folder is the live copy (restored by hand) |
 | HYDRATING | activated | swap committed | LOCAL | fingerprint recorded; writes in the old stub moved in or to `recovered/` |
 | HYDRATING | failed | off-LAN / bad SHA / unmount error | EVICTED | sweep staging, stub stays, error returned at once |
-| HYDRATING | restart | dir stub/missing/empty | EVICTED | re-install stub |
+| HYDRATING | restart | dir stub, missing, empty, or marker-only | EVICTED | remove any leftover `.devcloud-stub` marker, re-install stub |
 | HYDRATING | restart | dir holds data | LOCAL | swap had completed |
 
 Offline CLI (no daemon) never changes a row to MIRRORING/EVICTING/EVICTED/HYDRATING except through `mirror` (LOCAL -> MIRRORING -> LOCAL).
@@ -58,13 +58,14 @@ Offline CLI (no daemon) never changes a row to MIRRORING/EVICTING/EVICTED/HYDRAT
 | State | Event | Condition | Next | Action |
 |---|---|---|---|---|
 | (launch) | lock held | peer answers with a window | (exit 0) | peer shows its window |
-| (launch) | lock held | peer is headless (`devcloud serve`) | (exit 0) | the app tells the user, in its own dialog, that Developer Cloud runs as a background service and how to stop it |
+| (launch) | lock held | peer is headless (`devcloud serve`) | (exit 0) | the app tells the user, in its own dialog, that Developer Cloud runs as a background service and gives the OS command to stop/disable it (so a service manager does not restart it) |
 | (launch) | lock acquired, no config | | UNCONFIGURED | tray "Setup needed", wizard |
 | (launch) | lock acquired, config | | STARTING | gate start, `recover()`, `restore_stubs()` |
 | UNCONFIGURED | setup completed | config saved | STARTING | |
 | STARTING | save settings | engine not up yet | STARTING | the request waits and is applied as SaveConfig once the engine is up; never a second engine |
 | STARTING | started | remote up / down / paused | ONLINE / OFFLINE / PAUSED | 60 s lifecycle loop starts (one per process) |
-| STARTING | start failed | | START_FAILED | error banner, config kept |
+| STARTING | start failed | no save queued | START_FAILED | error banner, config kept |
+| STARTING | start failed | save queued during `STARTING` | STARTING | take the queued save and run `resave` (writes config, starts the engine once, always emits the `save` notice so the Save button never hangs) |
 | START_FAILED | save settings | valid | STARTING | save config, start the engine once |
 | ONLINE / OFFLINE / PAUSED | cycle failed | e.g. `developer_root` briefly unreadable | same | log line + Error event; next tick (60 s) retries; the loop never ends on an error |
 | ONLINE | remote lost | | OFFLINE | in-flight mirror aborted, body untouched |
