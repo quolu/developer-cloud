@@ -254,8 +254,15 @@ impl Core {
             if r.state == State::Evicted && !self.gate.is_stub(&dir) {
                 // A real folder with files (the stub never mounted, or the user restored by hand): it holds the data. A stub over it would hide
                 // the files, and the next Restore would make the archive the live copy (RC8 D-RC8-2).
-                if dir.is_dir() && !dir_is_empty(&dir) { self.set_state(&r.name, State::Local)?; continue; }
-                clear_marker(&dir); // a marker-only folder is no stub of this gate: the gate stub replaces it
+                if dir.is_dir() && !dir_is_empty(&dir) {
+                    if archive::fingerprint(&dir).map(|f| f.0 == r.fingerprint).unwrap_or(false) { self.set_state(&r.name, State::Local)?; continue; }
+                    // Stray files (written after reboot before the stub mounted) are not the archived body: keep them in recovered/, never delete, never overwrite the archive.
+                    let rec = self.cfg.staging_dir().join("recovered");
+                    fs::create_dir_all(&rec)?;
+                    let to = rec.join(format!("{}-{}-stray", r.name, now()));
+                    move_noreplace(&dir, &to)?;
+                    self.events.emit(Event::Error { project: r.name.clone(), message: to.display().to_string(), code: "recovered".into() });
+                } else { clear_marker(&dir); } // a marker-only folder is no stub of this gate: the gate stub replaces it
                 self.gate.install_stub(&dir)?;
             }
         }
@@ -292,10 +299,11 @@ impl Core {
         // A LOCAL row whose folder is gone (renamed / deleted) is a ghost: nothing local to protect, and no archive is needed for it.
         // Other states keep their row: a transition may be mid-flight, and an EVICTED project's archive is its only copy.
         let rows = self.db().list()?; // released before forget(): the DB mutex is not re-entrant
-        for r in rows {
-            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() { self.db().forget(&r.name)?; }
+        let mut forgot = false;
+        for r in &rows {
+            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() { self.db().forget(&r.name)?; forgot = true; }
         }
-        self.db().list()
+        if forgot { self.db().list() } else { Ok(rows) }
     }
     pub fn status(&self) -> Result<Vec<Row>> { self.scan() }
     pub fn mark_active(&self, project: &str) -> Result<()> { self.db().touch(project, now()) }
@@ -315,13 +323,14 @@ impl Core {
         if row.state != State::Local { return Err(Error::Invalid(crate::Problem::NotLocal)); }
         self.remote_up()?;
         let dir = self.cfg.project_dir(project);
-        let (fp, _, _) = archive::fingerprint(&dir)?;
+        let fpr = archive::fingerprint(&dir)?;
+        let fp = fpr.0.clone();
         if let Some(m) = archive::read_meta(&self.hot().remote_root, project)? {
             let on_disk = fs::metadata(archive::archive_path(&self.hot().remote_root, project)).map(|x| x.len()).ok();
             if row.fingerprint == fp && row.remote_sha == m.sha256 && on_disk == Some(m.size) { return Ok((m, false)); }
         }
         self.set_state(project, State::Mirroring)?;
-        let res = archive::write_archive(&dir, &self.hot().remote_root, project, self.hot().zstd_level, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
+        let res = archive::write_archive_with(&dir, &self.hot().remote_root, project, self.hot().zstd_level, fpr, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
         self.set_state(project, State::Local)?;
         let m = res?.ok_or_else(|| Error::Invalid(crate::Problem::Changed))?;
         self.db().set_mirror(project, &fp, &m)?;
@@ -336,6 +345,7 @@ impl Core {
         let row = self.row(project)?;
         if row.state != State::Local || row.pinned || at < row.last_active + self.hot().idle_secs { return Ok(false); }
         let dir = self.cfg.project_dir(project);
+        if self.gate.activation_pending(&dir) { return Ok(false); } // the restore's swap is still outstanding: the folder is still the gate's mount
         let unsafe_ = |reason: String| Error::Unsafe { project: project.into(), reason };
         // A busy folder is in use right now: restart its idle window instead of evicting it the moment the editor closes.
         if let Err(r) = self.guard.read().unwrap().check(project, &dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_(r)); }
@@ -412,8 +422,8 @@ impl Core {
             // a marker proves a later leftover is only a cut-off extract (no user writes in it); the old stub dir never has one (RC13 R1)
             let marker = self.cfg.staging_dir().join(format!("{project}.extracting"));
             fs::write(&marker, b"")?;
-            let _permit = self.extract_slot(); // held until the swap is done
-            let m = archive::extract_verified(&self.hot().remote_root, project, &staged)?;
+            // the slot covers only the extract: the swap can wait on the OS (macOS umount took 31.7 s) and must not starve the pool
+            let m = { let _permit = self.extract_slot(); archive::extract_verified(&self.hot().remote_root, project, &staged)? };
             let _ = fs::remove_file(&marker);
             // The mirror record must describe the ARCHIVE: fingerprint the extracted tree before the swap, never the live folder afterwards (RC12 O1)
             let fp = archive::fingerprint(&staged)?.0;
@@ -421,7 +431,7 @@ impl Core {
             Ok((m, fp))
         })();
         // The swap is the commit point: once it happened the folder holds the data, whatever is left at `staged` is the old stub dir.
-        if res.is_ok() { self.salvage_old_stub(project, &dir, &staged); }
+        if res.is_ok() && !self.gate.activation_pending(&dir) { self.salvage_old_stub(project, &dir, &staged); }
         let m = match res {
             Ok(m) => m,
             Err(e) => { let _ = fs::remove_dir_all(&staged); let _ = fs::remove_file(self.cfg.staging_dir().join(format!("{project}.extracting"))); self.set_state(project, State::Evicted)?; return Err(e); }
@@ -507,9 +517,11 @@ impl Core {
     pub fn cycle(&self) -> Result<Vec<(String, Error)>> {
         let mut errs = vec![];
         let rows = self.scan()?;
-        if self.refresh_online() { self.backfill_sizes(8); }
+        let online = self.refresh_online();
+        if online { self.backfill_sizes(8); }
         // Pause stops only this background eviction. hydrate() never reads the flag, so opening an evicted folder always restores it.
-        if self.paused() { return Ok(errs); }
+        // Offline: no eviction can complete (mirror needs the share), so skip the tree walks and safety scans; the first online cycle evicts.
+        if self.paused() || !online { return Ok(errs); }
         for r in rows {
             if r.state != State::Local { continue; }
             if let Err(e) = self.evict_if_eligible(&r.name) { errs.push((r.name, e)); }

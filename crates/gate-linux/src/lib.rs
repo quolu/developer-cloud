@@ -1,9 +1,12 @@
 //! Linux P1 adapter: rootless FUSE mount over *evicted* project dirs only.
 //! Root getattr never hydrates. The first real lookup/readdir/read calls the bound hydrate fn (Core::hydrate), which stages the
-//! verified folder and calls `LinuxGate::remove_stub_and_activate_local`: requests are then served from the staged dir
-//! (dirfd survives the rename), the mount is lazily detached, and the staged dir is exchanged into place (native fs).
+//! verified folder and calls `LinuxGate::remove_stub_and_activate_local`: requests are then served from the staged dir (dirfd, passthrough).
+//! The mount is NOT lazily detached: a lazy detach unhooks the mount from the namespace, so a shell whose cwd is inside it gets ENOENT from getcwd()
+//! (git: "Unable to read current working directory"). Instead a plain `fusermount3 -u` is retried in the background; the mount is busy while the
+//! triggering request or a cwd/open file holds it, and the moment it is free the staged dir is exchanged into place (native fs).
 use devcloud_core::{gate::OsTransparentGate, Error, Result};
-use fuser::{FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyWrite, Request, TimeOrNow};
+use fuser::{FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen, ReplyWrite, Request, TimeOrNow};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::ffi::{CString, OsStr};
 use std::os::fd::AsRawFd;
@@ -27,6 +30,8 @@ struct Mount {
 pub struct LinuxGate {
     mounts: Mutex<HashMap<PathBuf, Arc<Mount>>>,
     hydrate: Arc<OnceLock<HydrateFn>>,
+    /// restored projects whose mount is still held (dir -> staged dir that holds the data and is served through the mount) until a plain unmount succeeds
+    pending: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
     /// process names (comm) that get EAGAIN instead of triggering a restore
     ignore_comms: Vec<String>,
 }
@@ -35,7 +40,7 @@ impl LinuxGate {
     /// A killed daemon leaves its FUSE mounts dead (ENOTCONN); detach those under `root` before anything stats or re-mounts them.
     pub fn new(root: &Path, ignore_comms: Vec<String>) -> Arc<Self> {
         for mp in stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), root) { detach(&mp); }
-        Arc::new(Self { mounts: Mutex::new(HashMap::new()), hydrate: Arc::new(OnceLock::new()), ignore_comms })
+        Arc::new(Self { mounts: Mutex::new(HashMap::new()), pending: Default::default(), hydrate: Arc::new(OnceLock::new()), ignore_comms })
     }
     pub fn bind(&self, f: HydrateFn) { let _ = self.hydrate.set(f); }
 }
@@ -60,7 +65,7 @@ impl OsTransparentGate for LinuxGate {
         if self.is_stub(dir) { return Ok(()); }
         let m = Arc::new(Mount::default());
         self.mounts.lock().unwrap().insert(dir.to_path_buf(), m.clone());
-        let fs = Gate { project: dir.file_name().unwrap().to_string_lossy().into_owned(), mount: m, hydrate: self.hydrate.clone(), inodes: Mutex::new(vec![PathBuf::new()]), ignore: self.ignore_comms.clone(), root_attr_from: dir.parent().unwrap().to_path_buf() };
+        let fs = Gate { project: dir.file_name().unwrap().to_string_lossy().into_owned(), mount: m, hydrate: self.hydrate.clone(), inodes: Mutex::new(Inodes { v: vec![PathBuf::new()], m: HashMap::from([(PathBuf::new(), 1)]) }), files: Default::default(), next_fh: AtomicU64::new(1), ignore: self.ignore_comms.clone(), root_attr_from: dir.parent().unwrap().to_path_buf() };
         let d = dir.to_path_buf();
         // mount2 blocks for the life of the mount; it returns after the lazy detach once handles drain.
         std::thread::spawn(move || { if let Err(e) = fuser::mount2(fs, &d, &[MountOption::FSName("devcloud".into()), MountOption::DefaultPermissions]) { trace(format!("mount2 {}: {e}", d.display())); } });
@@ -70,25 +75,60 @@ impl OsTransparentGate for LinuxGate {
 
     fn remove_stub_and_activate_local(&self, dir: &Path, staged: &Path) -> Result<()> {
         let m = self.mounts.lock().unwrap().remove(dir);
-        if let Some(m) = &m { *m.dirfd.lock().unwrap() = Some(std::fs::File::open(staged).map_err(io)?); }
-        // Never stat the mount path here: this runs inside a FUSE request handler and the session loop is single threaded.
-        // A registered mount is attached; only an unregistered dir (external call, no pending request) may be probed.
-        if m.is_some() || self.is_stub(dir) {
-            let st = std::process::Command::new("fusermount3").arg("-uz").arg(dir).status().map_err(io)?;
-            if !st.success() { return Err(Error::State("fusermount3 -uz failed".into())); }
+        if let Some(m) = &m {
+            // Never stat or unmount the mount path here: this runs inside a FUSE request handler (single threaded session loop) and that
+            // request itself keeps the mount busy. Serve from the staged dir now; the swap happens as soon as a plain unmount works.
+            *m.dirfd.lock().unwrap() = Some(std::fs::File::open(staged).map_err(io)?);
+            self.pending.lock().unwrap().insert(dir.to_path_buf(), staged.to_path_buf());
+            spawn_swap(self.pending.clone(), dir.to_path_buf(), staged.to_path_buf());
+            return Ok(());
         }
-        // Lazy detach is immediate for new lookups; the underlying plain dir is visible now.
-        let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
-        let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
-        if r != 0 { return Err(io(std::io::Error::last_os_error())); }
-        Ok(()) // committed; Core::hydrate keeps whatever was written into the old stub dir (now at `staged`) and rmdirs it
+        // An unregistered dir (external call, no pending request) may be probed and unmounted at once.
+        if self.is_stub(dir) {
+            let st = std::process::Command::new("fusermount3").arg("-u").arg(dir).status().map_err(io)?;
+            if !st.success() { return Err(Error::State("fusermount3 -u failed (the folder is in use)".into())); }
+        }
+        exchange(staged, dir).map_err(io)
     }
 
-    fn is_attached(&self, dir: &Path) -> Option<bool> { self.mounts.lock().unwrap().contains_key(dir).then_some(true) }
+    fn activation_pending(&self, dir: &Path) -> bool { self.pending.lock().unwrap().contains_key(dir) }
+
+    fn is_attached(&self, dir: &Path) -> Option<bool> { (self.mounts.lock().unwrap().contains_key(dir) || self.pending.lock().unwrap().contains_key(dir)).then_some(true) }
 
     fn is_stub(&self, dir: &Path) -> bool {
+        if self.pending.lock().unwrap().contains_key(dir) { return true; } // no stat: may be called inside the mount's own callback
         match (dev(dir), dir.parent().and_then(dev)) { (Some(a), Some(b)) => a != b, _ => false }
     }
+}
+
+/// Swaps `staged` (the restored data) into `dir` atomically; the old mountpoint dir ends up at `staged`.
+fn exchange(staged: &Path, dir: &Path) -> std::io::Result<()> {
+    let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
+    let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) };
+    if r == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// True while /proc/mounts lists a devcloud FUSE mount at exactly `dir`.
+fn mounted(dir: &Path) -> bool { stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), dir).iter().any(|m| m == dir) }
+
+/// Retries a plain `fusermount3 -u` until it works (EBUSY while a request, a shell cwd or an open file holds the mount), then exchanges the staged dir in.
+/// Ends when the swap is done or the mount is gone; the daemon exiting ends it too (the mount dies with it, recover() keeps the staged dir's data).
+fn spawn_swap(pending: Arc<Mutex<HashMap<PathBuf, PathBuf>>>, dir: PathBuf, staged: PathBuf) {
+    std::thread::spawn(move || {
+        let mut wait = Duration::from_millis(50);
+        loop {
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(1));
+            if !mounted(&dir) { break; }
+            let ok = std::process::Command::new("fusermount3").arg("-u").arg(&dir).stderr(std::process::Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if ok { break; }
+        }
+        match exchange(&staged, &dir) {
+            Ok(()) => { let _ = std::fs::remove_dir(&staged); trace(format!("swapped {} into place", dir.display())); }
+            Err(e) => trace(format!("swap {} failed: {e}", dir.display())),
+        }
+        pending.lock().unwrap().remove(&dir);
+    });
 }
 
 #[cfg(test)]
@@ -105,10 +145,16 @@ struct Gate {
     project: String,
     mount: Arc<Mount>,
     hydrate: Arc<OnceLock<HydrateFn>>,
-    inodes: Mutex<Vec<PathBuf>>, // ino-1 -> rel path ("" = root)
+    inodes: Mutex<Inodes>,
+    /// open file handles (fh -> file), opened once in open()/create() and closed in release()
+    files: Mutex<HashMap<u64, Arc<std::fs::File>>>,
+    next_fh: AtomicU64,
     ignore: Vec<String>,
     root_attr_from: PathBuf,
 }
+
+/// ino-1 -> rel path ("" = root), plus the reverse map so a lookup is O(1).
+struct Inodes { v: Vec<PathBuf>, m: HashMap<PathBuf, u64> }
 
 const TTL: Duration = Duration::from_secs(0);
 
@@ -156,12 +202,25 @@ impl Gate {
         let g = self.mount.dirfd.lock().unwrap();
         Some(PathBuf::from(format!("/proc/self/fd/{}", g.as_ref()?.as_raw_fd())).join(rel))
     }
-    fn rel(&self, ino: u64) -> Option<PathBuf> { self.inodes.lock().unwrap().get(ino as usize - 1).cloned() }
+    fn rel(&self, ino: u64) -> Option<PathBuf> { self.inodes.lock().unwrap().v.get((ino as usize).checked_sub(1)?).cloned() }
     fn ino_of(&self, rel: PathBuf) -> u64 {
-        let mut v = self.inodes.lock().unwrap();
-        if let Some(i) = v.iter().position(|p| *p == rel) { return i as u64 + 1; }
-        v.push(rel);
-        v.len() as u64
+        let mut t = self.inodes.lock().unwrap();
+        if let Some(i) = t.m.get(&rel) { return *i; }
+        t.v.push(rel.clone());
+        let i = t.v.len() as u64;
+        t.m.insert(rel, i);
+        i
+    }
+    /// The handle `fh` opened by open()/create(), else a fresh open of `ino` (fh 0 or a handle the kernel made before the swap).
+    fn file(&self, ino: u64, fh: u64, write: bool) -> std::io::Result<Arc<std::fs::File>> {
+        if let Some(f) = self.files.lock().unwrap().get(&fh) { return Ok(f.clone()); }
+        let p = self.rel(ino).and_then(|r| self.real(&r)).ok_or_else(|| std::io::Error::from_raw_os_error(libc::EIO))?;
+        Ok(Arc::new(std::fs::OpenOptions::new().read(!write).write(write).open(p)?))
+    }
+    fn add_file(&self, f: std::fs::File) -> u64 {
+        let fh = self.next_fh.fetch_add(1, Ordering::Relaxed);
+        self.files.lock().unwrap().insert(fh, Arc::new(f));
+        fh
     }
 }
 
@@ -199,27 +258,42 @@ impl Filesystem for Gate {
     fn readlink(&mut self, _req: &Request, ino: u64, reply: ReplyData) {
         match self.rel(ino).and_then(|r| self.real(&r)).map(std::fs::read_link) { Some(Ok(t)) => reply.data(t.as_os_str().as_bytes()), _ => reply.error(libc::EIO) }
     }
-    fn read(&mut self, _req: &Request, ino: u64, _fh: u64, off: i64, size: u32, _fl: i32, _lo: Option<u64>, reply: ReplyData) {
-        use std::os::unix::fs::FileExt;
+    fn open(&mut self, req: &Request, ino: u64, flags: i32, reply: ReplyOpen) {
+        if let Err(e) = self.ensure(req) { return reply.error(e); }
         let Some(p) = self.rel(ino).and_then(|r| self.real(&r)) else { return reply.error(libc::EIO) };
+        use std::os::unix::fs::OpenOptionsExt;
+        let acc = flags & libc::O_ACCMODE;
+        // create/excl/trunc were already applied by create()/setattr(); the rest (O_APPEND, O_SYNC, ...) is passed on
+        match std::fs::OpenOptions::new().read(acc != libc::O_WRONLY).write(acc != libc::O_RDONLY).custom_flags(flags & !(libc::O_ACCMODE | libc::O_CREAT | libc::O_EXCL | libc::O_TRUNC)).open(p) {
+            Ok(f) => reply.opened(self.add_file(f), 0),
+            Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)),
+        }
+    }
+    fn release(&mut self, _req: &Request, _ino: u64, fh: u64, _fl: i32, _lo: Option<u64>, _flush: bool, reply: ReplyEmpty) {
+        self.files.lock().unwrap().remove(&fh);
+        reply.ok();
+    }
+    fn read(&mut self, _req: &Request, ino: u64, fh: u64, off: i64, size: u32, _fl: i32, _lo: Option<u64>, reply: ReplyData) {
+        use std::os::unix::fs::FileExt;
         let mut buf = vec![0u8; size as usize];
-        match std::fs::File::open(p).and_then(|f| f.read_at(&mut buf, off as u64)) { Ok(n) => reply.data(&buf[..n]), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
+        match self.file(ino, fh, false).and_then(|f| f.read_at(&mut buf, off as u64)) { Ok(n) => reply.data(&buf[..n]), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     // Write side: the first access may be a write. It is applied to the staged folder (same inodes as after the swap), so nothing is lost.
-    fn create(&mut self, req: &Request, parent: u64, name: &OsStr, mode: u32, umask: u32, _flags: i32, reply: ReplyCreate) {
+    fn create(&mut self, req: &Request, parent: u64, name: &OsStr, mode: u32, umask: u32, flags: i32, reply: ReplyCreate) {
         if let Err(e) = self.ensure(req) { return reply.error(e); }
         let rel = self.rel(parent).unwrap_or_default().join(name);
         let Some(p) = self.real(&rel) else { return reply.error(libc::EIO) };
         use std::os::unix::fs::OpenOptionsExt;
-        match std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode & !umask).open(&p).and_then(|_| std::fs::symlink_metadata(&p)) {
-            Ok(m) => { let ino = self.ino_of(rel); reply.created(&TTL, &attr(ino, &m), 0, 0, 0) }
+        let acc = flags & libc::O_ACCMODE;
+        let opened = std::fs::OpenOptions::new().read(acc != libc::O_WRONLY).write(true).create(true).truncate(flags & libc::O_TRUNC != 0).mode(mode & !umask).custom_flags(flags & libc::O_APPEND).open(&p);
+        match opened.and_then(|f| { let m = f.metadata()?; Ok((f, m)) }) {
+            Ok((f, m)) => { let ino = self.ino_of(rel); reply.created(&TTL, &attr(ino, &m), 0, self.add_file(f), 0) }
             Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)),
         }
     }
-    fn write(&mut self, _req: &Request, ino: u64, _fh: u64, off: i64, data: &[u8], _wf: u32, _fl: i32, _lo: Option<u64>, reply: ReplyWrite) {
+    fn write(&mut self, _req: &Request, ino: u64, fh: u64, off: i64, data: &[u8], _wf: u32, _fl: i32, _lo: Option<u64>, reply: ReplyWrite) {
         use std::os::unix::fs::FileExt;
-        let Some(p) = self.rel(ino).and_then(|r| self.real(&r)) else { return reply.error(libc::EIO) };
-        match std::fs::OpenOptions::new().write(true).open(p).and_then(|f| f.write_all_at(data, off as u64)) { Ok(()) => reply.written(data.len() as u32), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
+        match self.file(ino, fh, true).and_then(|f| f.write_all_at(data, off as u64)) { Ok(()) => reply.written(data.len() as u32), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     fn mkdir(&mut self, req: &Request, parent: u64, name: &OsStr, mode: u32, umask: u32, reply: ReplyEntry) {
         if let Err(e) = self.ensure(req) { return reply.error(e); }

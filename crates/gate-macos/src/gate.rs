@@ -234,8 +234,10 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
                 return propfind(&mut w, &path, &ents, true);
             }
             if !guard::inside(&staged, &real) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
-            let data = std::fs::read(&real).unwrap_or_default();
-            let r = send(&mut w, 200, "OK", "application/octet-stream", &[("Last-Modified", http_date(m.mtime())), ("Connection", "close".into())], &data, method == "HEAD");
+            // streamed from the opened file (checked by `inside` above): a large file is never held in memory whole
+            let Some((mut f, len)) = std::fs::File::open(&real).ok().and_then(|f| { let md = f.metadata().ok()?; md.is_file().then(|| (f, md.len())) }) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
+            write!(w, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\nLast-Modified: {}\r\nConnection: close\r\n\r\n", http_date(m.mtime()))?;
+            let r = if method == "HEAD" { w.flush() } else { std::io::copy(&mut (&mut f).take(len), &mut w).and_then(|_| w.flush()) };
             *p.last.lock().unwrap() = std::time::Instant::now();
             r
         })();

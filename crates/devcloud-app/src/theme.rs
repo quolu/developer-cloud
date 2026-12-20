@@ -151,3 +151,38 @@ mod tests {
         }
     }
 }
+
+// ---------------------------------------------------------------- spinner: animated without re-running the UI
+
+/// Where one spinner is on screen. The widget only reserves its space and registers this; the window paints it after the egui shapes are tessellated,
+/// so an animation-only frame (nothing but a spinner changed) redraws the spinner alone instead of laying out and tessellating the whole window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpinnerSpec { pub center: egui::Pos2, pub radius: f32, pub color: Color32, pub clip: egui::Rect }
+
+thread_local! { static SPINNERS: std::cell::RefCell<Vec<SpinnerSpec>> = const { std::cell::RefCell::new(Vec::new()) }; }
+
+/// Drop-in for `ui.spinner()`: same size, color and accessibility role as egui's, but it does not ask egui for a repaint.
+pub fn spinner(ui: &mut egui::Ui) -> egui::Response {
+    let size = ui.style().spacing.interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::new(egui::WidgetType::ProgressIndicator));
+    if ui.is_rect_visible(rect) {
+        let spec = SpinnerSpec { center: rect.center(), radius: rect.height().min(rect.width()) / 2.0 - 2.0, color: ui.visuals().strong_text_color(), clip: ui.clip_rect() };
+        SPINNERS.with(|s| s.borrow_mut().push(spec));
+    }
+    response
+}
+
+/// The spinners drawn by the frame that just ran (and forgets them): call once before a frame to reset, once after to collect.
+pub fn take_spinners() -> Vec<SpinnerSpec> { SPINNERS.with(|s| std::mem::take(&mut *s.borrow_mut())) }
+
+/// egui's own spinner arc at `time` seconds, one clipped shape per spinner.
+pub fn spinner_shapes(specs: &[SpinnerSpec], time: f64) -> Vec<egui::epaint::ClippedShape> {
+    specs.iter().map(|s| {
+        let n = (s.radius.round() as u32).clamp(8, 128);
+        let start = time * std::f64::consts::TAU;
+        let end = start + 240f64.to_radians() * time.sin();
+        let pts: Vec<egui::Pos2> = (0..n).map(|i| { let a = start + (end - start) * (i as f64 / n as f64); let (sin, cos) = a.sin_cos(); s.center + s.radius * egui::vec2(cos as f32, sin as f32) }).collect();
+        egui::epaint::ClippedShape { clip_rect: s.clip, shape: egui::Shape::line(pts, Stroke::new(3.0, s.color)) }
+    }).collect()
+}

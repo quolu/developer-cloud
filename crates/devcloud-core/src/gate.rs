@@ -17,6 +17,10 @@ pub trait OsTransparentGate: Send + Sync {
     /// True when a restore fills the existing stub folder in place instead of swapping it (Windows cfapi): then `staged_dir` only ever holds
     /// archive data (never the old stub dir with a user's write), and a non-stub folder under an EVICTED row may be a partial fill, not user data.
     fn fills_in_place(&self) -> bool { false }
+    /// True after `remove_stub_and_activate_local` returned Ok while the swap itself is still outstanding: the gate keeps serving the restored data
+    /// from `staged_dir` through its mount (Linux: a shell's cwd or an open file keeps the mount busy) and swaps it into place by itself the moment
+    /// the mount can be released. The caller then neither salvages `staged_dir` nor evicts the folder.
+    fn activation_pending(&self, _project_dir: &Path) -> bool { false }
 }
 
 pub const STUB_MARKER: &str = ".devcloud-stub";

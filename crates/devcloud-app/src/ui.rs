@@ -90,6 +90,10 @@ pub struct UiState {
     was_configured: Option<bool>,
     /// egui time until which the hidden live note says "selected": Orca speaks it after Space but not after Enter (R8-L3).
     pick_note_until: f64,
+    /// F6: the grid's needed width, keyed by what it was measured from (rows, labels, language, font sizes, scale).
+    grid_cache: Option<(u64, f32)>,
+    /// F10: the localized log lines, keyed by (entry count, newest timestamp, language).
+    log_cache: Option<((usize, u64, String), Vec<(String, String)>)>,
 }
 
 /// A message kept un-localized, so it follows a live language switch.
@@ -119,7 +123,7 @@ impl UiState {
     }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: true, refocus: None, probe_fresh: false, was_configured: None, pick_note_until: 0.0 }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: true, refocus: None, probe_fresh: false, was_configured: None, pick_note_until: 0.0, grid_cache: None, log_cache: None }
     }
 }
 
@@ -373,7 +377,7 @@ fn wizard_footer(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     be.finish_setup(cfg, pw);
                     st.wiz.smb_pass.clear();
                 }
-                if st.wiz.starting { fixed(ui, "wiz-start-spin", |ui| ui.spinner()); }
+                if st.wiz.starting { fixed(ui, "wiz-start-spin", |ui| theme::spinner(ui)); }
             }
         });
     });
@@ -391,7 +395,7 @@ fn wizard_test(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             let stored = if st.wiz.dest_smb && !st.wiz.smb_pass.is_empty() { be.store_smb_password(st.wiz.smb_server.trim(), st.wiz.smb_user.trim(), &st.wiz.smb_pass) } else { Ok(()) };
             match stored { Err(_) => { st.wiz.probe = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { st.wiz.probing = true; be.probe(wizard_config(&st.wiz, be)); } }
         }
-        if st.wiz.probing { fixed(ui, "wiz-probe-spin", |ui| ui.spinner()); }
+        if st.wiz.probing { fixed(ui, "wiz-probe-spin", |ui| theme::spinner(ui)); }
     });
     // a visible (not floating) scrollbar: a clipped 4th line of a long error must be seen to be scrollable
     ui.scope(|ui| {
@@ -630,7 +634,7 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     let Some(s) = be.snapshot() else {
         match be.startup_error() {
             Some((code, detail)) => { theme::card(ui, |ui| { ui.colored_label(theme::RED, tf("app.start_failed", &[("error", &localize(&code, &detail))])); }); }
-            None => { ui.horizontal(|ui| { ui.spinner(); ui.label(t("common.starting")); }); }
+            None => { ui.horizontal(|ui| { theme::spinner(ui); ui.label(t("common.starting")); }); }
         }
         return;
     };
@@ -664,13 +668,13 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         follow_focus(ui, &mut st.focus_seen);
         if rows.is_empty() { ui.label(theme::secondary(if s.projects.is_empty() { t("dashboard.empty") } else { t("dashboard.no_match") })); }
         ui.spacing_mut().button_padding = egui::vec2(9.0, 6.0);
-        let wide = ui.available_width() >= grid_need(ui, &rows, now, root.is_some()); // the grid only when its columns fit; otherwise each project is a wrapping block, nothing clips
+        let wide = ui.available_width() >= grid_need_cached(ui, &mut st.grid_cache, &rows, now, root.is_some()); // the grid only when its columns fit; otherwise each project is a wrapping block, nothing clips
         let grid_rows = |ui: &mut egui::Ui| {
             for p in rows {
                 let working = matches!(p.state.as_str(), "MIRRORING" | "EVICTING" | "HYDRATING") || st.busy.contains(&format!("evict:{}", p.name)) || st.busy.contains(&format!("restore:{}", p.name));
                 let (word, col) = match p.state.as_str() { "EVICTED" => (t("project.on_archive"), theme::SKY), "LOCAL" if p.pinned => (t("project.pinned"), theme::VIOLET), "LOCAL" => (t("project.local"), theme::GREEN), _ => (match p.state.as_str() { "MIRRORING" => t("project.archiving"), "EVICTING" => t("project.moving"), _ => t("project.restoring") }, theme::AMBER) };
                 let head = |ui: &mut egui::Ui| { ui.label(egui::RichText::new(&p.name).strong()); };
-                let badge = |ui: &mut egui::Ui| { theme::badge(ui, &word, col); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { ui.spinner(); } };
+                let badge = |ui: &mut egui::Ui| { theme::badge(ui, &word, col); if p.pinned && p.state == "EVICTED" { ui.label("📌"); } if working { theme::spinner(ui); } };
                 if wide {
                     head(ui); ui.horizontal(badge); ui.label(theme::secondary(ago(now, p.last_active)));
                     ui.horizontal(|ui| project_buttons(ui, st, be, p, working, &root));
@@ -684,6 +688,20 @@ fn dashboard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
         };
         if wide { egui::Grid::new("projects").num_columns(4).striped(true).spacing([12.0, 10.0]).show(ui, |ui| grid_rows(ui)); } else { grid_rows(ui); }
     }));
+}
+
+/// `grid_need`, measured again only when what it depends on changed: the rows' name/state/pin/age text, the language, the font sizes, the scale.
+fn grid_need_cached(ui: &egui::Ui, cache: &mut Option<(u64, f32)>, rows: &[&devcloud_core::core::ProjectInfo], now: u64, open: bool) -> f32 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (i18n::current().to_string(), open, ui.ctx().pixels_per_point().to_bits(), ui.spacing().item_spacing.x.to_bits()).hash(&mut h);
+    for s in [egui::TextStyle::Body, egui::TextStyle::Button] { ui.style().text_styles.get(&s).map(|f| f.size.to_bits()).hash(&mut h); }
+    for p in rows { (&p.name, &p.state, p.pinned, ago(now, p.last_active)).hash(&mut h); }
+    let key = h.finish();
+    if let Some((k, v)) = cache { if *k == key { return *v; } }
+    let v = grid_need(ui, rows, now, open);
+    *cache = Some((key, v));
+    v
 }
 
 /// Width the 4-column grid needs for these rows: the widest cell of every column plus the gaps.
@@ -770,9 +788,9 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     st.probe_result = None;
                     apply_draft(&mut d);
                     let stored = if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() { be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) } else { Ok(()) };
-                    match stored { Err(_) => { st.probe_result = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
+                    match stored { Err(_) => { st.probe_result = Some(Err(Msg::Key("err.secret_store"))); st.probe_fresh = true; } Ok(()) => { d.pw_state = None; st.busy.insert("probe".into()); be.probe(d.cfg.clone()); } }
                 }
-                if st.busy.contains("probe") { fixed(ui, "set-probe-spin", |ui| ui.spinner()); }
+                if st.busy.contains("probe") { fixed(ui, "set-probe-spin", |ui| theme::spinner(ui)); }
                 if let Some(res) = &st.probe_result { let say = st.probe_fresh && live_gate(ui.ctx(), "set-probe-status"); let hold = st.probe_fresh && !say; if say { st.probe_fresh = false; } fixed(ui, "set-probe-status", |ui| { let (txt, col) = match res { Ok(()) => (t("common.connected").to_string(), theme::GREEN), Err(e) => (tf("common.failed", &[("error", e.text().as_str())]), theme::RED) }; let r = ui.colored_label(col, if hold { String::new() } else { txt }); if say { announce(r); } }); }
             });
         });
@@ -806,7 +824,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             apply_draft(&mut d);
             let mut ok = true;
             if !d.smb_server.trim().is_empty() && !d.smb_pass.is_empty() {
-                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => d.smb_pass.clear(), Err(_) => { st.banner = Some((false, Msg::Key("err.secret_store"))); ok = false; } }
+                match be.store_smb_password(d.smb_server.trim(), d.smb_user.trim(), &d.smb_pass) { Ok(()) => { d.smb_pass.clear(); d.pw_state = None; } Err(_) => { st.banner = Some((false, Msg::Key("err.secret_store"))); ok = false; } }
             }
             if ok {
             if let Some(m) = d.cfg.mount.as_mut() { if m.share_url.is_empty() { d.cfg.mount = None; } }
@@ -815,7 +833,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             }
         }
         if fixed(ui, "set-discard", |ui| theme::button(ui, &t("settings.discard"), egui::vec2(110.0, 44.0), true)).clicked() { st.draft = None; }
-        if st.busy.contains("save") || st.busy.contains("save_restore") { fixed(ui, "set-save-spin", |ui| ui.spinner()); }
+        if st.busy.contains("save") || st.busy.contains("save_restore") { fixed(ui, "set-save-spin", |ui| theme::spinner(ui)); }
         if st.restart_needed && fixed(ui, "set-restart", |ui| theme::button(ui, &t("settings.restart"), egui::vec2(110.0, 44.0), true)).clicked() { be.relaunch(); }
     });
     if st.draft.is_some() { st.draft = Some(d); }
@@ -835,14 +853,16 @@ fn apply_draft(d: &mut SettingsDraft) {
 }
 
 fn logs(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
-    let parts: Vec<(String, String)> = be.logs().iter().map(log_parts).collect();
-    let lines: Vec<String> = parts.iter().map(|(s, w)| format!("{s}  {w}")).collect();
+    let entries = be.logs();
+    let key = (entries.len(), entries.last().map_or(0, |e| e.ts), i18n::current().to_string());
+    if st.log_cache.as_ref().map(|c| &c.0) != Some(&key) { st.log_cache = Some((key, entries.iter().map(log_parts).collect())); }
+    let parts = st.log_cache.as_ref().map(|c| c.1.clone()).unwrap_or_default();
     let now = ui.input(|i| i.time);
     theme::card(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(theme::title(t("logs.header")));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if fixed(ui, "log-copy", |ui| theme::button(ui, &t("common.copy"), egui::vec2(90.0, 36.0), true)).clicked() { ui.ctx().copy_text(lines.join("\n")); st.copied_until = now + 2.5; }
+                if fixed(ui, "log-copy", |ui| theme::button(ui, &t("common.copy"), egui::vec2(90.0, 36.0), true)).clicked() { ui.ctx().copy_text(parts.iter().map(|(s, w)| format!("{s}  {w}")).collect::<Vec<_>>().join("\n")); st.copied_until = now + 2.5; }
                 if now < st.copied_until { ui.colored_label(theme::GREEN, t("common.copied")); ui.ctx().request_repaint_after(std::time::Duration::from_millis(300)); }
             });
         });
