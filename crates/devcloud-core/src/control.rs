@@ -293,13 +293,18 @@ mod transport {
     use std::os::unix::net::{UnixListener, UnixStream};
 
     pub struct Listener(UnixListener);
-    pub struct Conn(UnixStream);
-    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(c.0)) } }
+        /// One socket handle for reader, writer and timeout: on Windows a try_clone() is a separate handle, so a timeout set on one clone does not reach the others.
+    pub struct Shared<S>(std::sync::Arc<S>);
+    impl<S> Clone for Shared<S> { fn clone(&self) -> Self { Shared(self.0.clone()) } }
+    impl std::io::Read for Shared<UnixStream> { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { (&*self.0).read(b) } }
+    impl std::io::Write for Shared<UnixStream> { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { (&*self.0).write(b) } fn flush(&mut self) -> std::io::Result<()> { (&*self.0).flush() } }
+    pub struct Conn(Shared<UnixStream>);
+    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(Shared(std::sync::Arc::new(c.0)))) } }
     impl Conn {
-        pub fn writer(&mut self) -> std::io::Result<UnixStream> { self.0.try_clone() }
-        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
+        pub fn writer(&mut self) -> std::io::Result<Shared<UnixStream>> { Ok(self.0.clone()) }
+        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.clone()) }
         pub fn token(&self) -> Option<String> { None }
-        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.try_clone().unwrap(); Box::new(move |d| { let _ = s.set_read_timeout(d); }) }
+        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.clone(); Box::new(move |d| { let _ = s.0.set_read_timeout(d); }) }
     }
     fn path(d: &Path) -> PathBuf { d.join("control.sock") }
     pub fn bind(d: &Path) -> Result<Listener> {
@@ -310,7 +315,7 @@ mod transport {
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600))?;
         Ok(Listener(l))
     }
-    pub fn connect(d: &Path) -> Result<Conn> { if let Some(m) = super::path_problem(d) { return Err(Error::State(m)); } Ok(Conn(UnixStream::connect(path(d))?)) }
+    pub fn connect(d: &Path) -> Result<Conn> { if let Some(m) = super::path_problem(d) { return Err(Error::State(m)); } Ok(Conn(Shared(std::sync::Arc::new(UnixStream::connect(path(d))?)))) }
 }
 
 #[cfg(not(unix))]
@@ -319,13 +324,18 @@ mod transport {
     use std::net::{TcpListener, TcpStream};
 
     pub struct Listener(TcpListener, String);
-    pub struct Conn(TcpStream, Option<String>);
-    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(c.0, Some(self.1.clone()))) } }
+        /// One socket handle for reader, writer and timeout: on Windows a try_clone() is a separate handle, so a timeout set on one clone does not reach the others.
+    pub struct Shared<S>(std::sync::Arc<S>);
+    impl<S> Clone for Shared<S> { fn clone(&self) -> Self { Shared(self.0.clone()) } }
+    impl std::io::Read for Shared<TcpStream> { fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> { (&*self.0).read(b) } }
+    impl std::io::Write for Shared<TcpStream> { fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { (&*self.0).write(b) } fn flush(&mut self) -> std::io::Result<()> { (&*self.0).flush() } }
+    pub struct Conn(Shared<TcpStream>, Option<String>);
+    impl Listener { pub fn accept(&self) -> std::io::Result<Conn> { self.0.accept().map(|c| Conn(Shared(std::sync::Arc::new(c.0)), Some(self.1.clone()))) } }
     impl Conn {
-        pub fn writer(&mut self) -> std::io::Result<TcpStream> { self.0.try_clone() }
-        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.try_clone().unwrap()) }
+        pub fn writer(&mut self) -> std::io::Result<Shared<TcpStream>> { Ok(self.0.clone()) }
+        pub fn reader(&mut self) -> Box<dyn std::io::Read + Send> { Box::new(self.0.clone()) }
         pub fn token(&self) -> Option<String> { self.1.clone() }
-        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.try_clone().unwrap(); Box::new(move |d| { let _ = s.set_read_timeout(d); }) }
+        pub fn timeout_setter(&mut self) -> Box<dyn Fn(Option<Duration>) + Send> { let s = self.0.clone(); Box::new(move |d| { let _ = s.0.set_read_timeout(d); }) }
     }
     fn path(d: &Path) -> PathBuf { d.join("control.port") }
     // shortcut: token from the OS-seeded RandomState hasher, upgrade to a CSPRNG crate (getrandom) when this carries more than same-user loopback control.
@@ -344,7 +354,7 @@ mod transport {
         let (port, tok) = s.split_once(' ').ok_or_else(|| Error::State("bad control.port".into()))?;
         let mut c = TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().map_err(|_| Error::State("bad port".into()))?, Duration::from_secs(2))?;
         writeln!(c, "{tok}")?;
-        Ok(Conn(c, None))
+        Ok(Conn(Shared(std::sync::Arc::new(c)), None))
     }
 }
 
