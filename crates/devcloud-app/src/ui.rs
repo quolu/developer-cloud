@@ -204,6 +204,7 @@ fn log_parts(e: &LogEntry) -> (String, String) {
         Event::Error { project, message, code } if code == "recovered" => tf("log.recovered", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_changed" => tf("log.recovered_changed", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_partial" => tf("log.recovered_partial", &[("project", project), ("folder", message)]),
+        Event::Error { project, message, code } if project.is_empty() => localize(code, message),
         Event::Error { project, message, code } => tf("log.error", &[("project", project), ("error", &localize(code, message))]),
         Event::ConfigUpdated => t("log.config_updated"),
         Event::PausedChanged { paused } => t(if *paused { "log.paused" } else { "log.resumed" }),
@@ -321,7 +322,7 @@ fn offer_set_value(ui: &egui::Ui, id: egui::Id) {
 fn wizard_dest(w: &Wizard) -> (bool, String, String, String, String, String) { (w.dest_smb, w.remote.clone(), w.smb_server.clone(), w.smb_share.clone(), w.smb_user.clone(), w.mount_point.clone()) }
 
 fn wizard_dest_filled(w: &Wizard) -> bool {
-    if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() && (Os::current() != Os::Mac || !w.mount_point.trim().is_empty()) } else { !w.remote.trim().is_empty() }
+    if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() && !w.smb_user.trim().is_empty() && (Os::current() != Os::Mac || !w.mount_point.trim().is_empty()) } else { !w.remote.trim().is_empty() }
 }
 
 fn wizard_ready(st: &UiState) -> bool {
@@ -550,7 +551,7 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             _ => theme::card(ui, |ui| {
                 ui.label(theme::title(t("common.rules")));
                 ui.horizontal(|ui| { let l = ui.label(t("wizard.idle_before")); fixed(ui, "wiz-idle", |ui| ui.add(egui::DragValue::new(&mut st.wiz.idle_hours).range(1..=24 * 365))).labelled_by(l.id); ui.label(t("common.hours")); });
-                ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); fixed(ui, "wiz-zstd", |ui| ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=19))).labelled_by(l.id); });
+                ui.horizontal(|ui| { let l = ui.label(t("wizard.compression")); fixed(ui, "wiz-zstd", |ui| ui.add(egui::DragValue::new(&mut st.wiz.zstd).range(1..=22))).labelled_by(l.id); });
                 fixed(ui, "wiz-autostart", |ui| ui.checkbox(&mut st.wiz.autostart, t("common.autostart")));
                 ui.label(theme::secondary(t("wizard.pin_hint")));
                 if let Some(e) = &st.wiz.error { let go = live_gate(ui.ctx(), "wiz-error"); let r = ui.colored_label(theme::RED, if go { e.text() } else { String::new() }); if go { announce(r); } }
@@ -753,7 +754,7 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             field(ui, "set-pass", t("settings.new_password"), &mut d.smb_pass, true);
             #[cfg(target_os = "macos")]
             folder_row(ui, be, "set-mount", &t("wizard.mount_folder"), &mut d.smb_mount);
-            if !d.smb_server.is_empty() && !d.smb_user.is_empty() {
+            if !d.smb_server.trim().is_empty() && !d.smb_user.trim().is_empty() {
                 let key = (d.smb_server.trim().to_string(), d.smb_user.trim().to_string());
                 if d.pw_state.as_ref().map(|s| &s.0) != Some(&key) { let h = be.has_smb_password(&key.0, &key.1); d.pw_state = Some((key, h)); }
                 let has = d.pw_state.as_ref().map_or(false, |s| s.1);

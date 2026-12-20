@@ -89,6 +89,11 @@ impl Config {
         if d.starts_with(&r) || r.starts_with(&d) { return bad(crate::Problem::RootsOverlap); }
         if self.idle_secs == 0 { return bad(crate::Problem::IdleZero); }
         if !(1..=22).contains(&self.zstd_level) { return bad(crate::Problem::ZstdRange); }
+        // smb://user@host/share (or //user@host/share): a share with no user cannot be mounted
+        if let Some(m) = &self.mount {
+            let ok = m.share_url.trim().trim_start_matches("smb:").trim_start_matches('/').split_once('@').map_or(false, |(u, r)| !u.trim().is_empty() && !r.split('/').next().unwrap_or("").trim().is_empty());
+            if !ok { return bad(crate::Problem::ShareUrlInvalid); }
+        }
         Ok(())
     }
 
@@ -101,5 +106,23 @@ impl Config {
         { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?; }
         std::fs::rename(&tmp, path)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// P2R-F2: a share address with no user cannot be saved or started.
+    #[test]
+    fn share_url_needs_a_user_and_a_host() {
+        let t = std::env::temp_dir().join("dc-validate-share");
+        let mut c = Config { developer_root: t.join("dev"), remote_root: t.join("arch"), state_dir: t.join("st"), idle_secs: 60, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![], language: String::new() };
+        let url = |u: &str| Some(MountConfig { share_url: u.into(), mountpoint: None });
+        c.mount = url("smb://kim@nas.local/share");
+        assert!(c.validate().is_ok());
+        for bad in ["smb://nas.local/share", "smb://@nas.local/share", "smb:// @nas.local/share", "smb://kim@/share", ""] {
+            c.mount = url(bad);
+            assert!(matches!(c.validate(), Err(crate::Error::Invalid(crate::Problem::ShareUrlInvalid))), "{bad:?}");
+        }
     }
 }

@@ -35,29 +35,40 @@ pub fn is_autostart_enabled() -> bool {
     #[cfg(not(any(target_os = "macos", windows)))] { desktop_file().map_or(false, |p| p.exists()) }
 }
 
+/// The v1 headless service would start a second daemon next to the app: stop and remove it, on every OS. Best effort: "not installed" is the normal case.
+#[cfg(target_os = "macos")]
+fn retire_v1_service(app_plist: &Path) {
+    let old = app_plist.with_file_name("dev.devcloud.plist");
+    if !old.exists() { return; }
+    let uid = Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let _ = Command::new("launchctl").args(["bootout", &format!("gui/{uid}")]).arg(&old).status();
+    let _ = std::fs::remove_file(&old);
+}
+#[cfg(windows)]
+fn retire_v1_service() { let _ = Command::new("schtasks").args(["/Delete", "/TN", "DeveloperCloud", "/F"]).output(); }
+#[cfg(not(any(target_os = "macos", windows)))]
+fn retire_v1_service() { let _ = Command::new("systemctl").args(["--user", "disable", "--now", "devcloud"]).output(); }
+
 pub fn set_autostart(on: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let p = plist().ok_or("no HOME")?;
         if !on { return match std::fs::remove_file(&p) { Ok(()) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) }; }
-        // The v1 headless agent would start a second daemon next to the app: retire it first.
-        if let Some(old) = p.with_file_name("dev.devcloud.plist").exists().then(|| p.with_file_name("dev.devcloud.plist")) {
-            let uid = Command::new("id").arg("-u").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-            let _ = Command::new("launchctl").args(["bootout", &format!("gui/{uid}")]).arg(&old).status();
-            let _ = std::fs::remove_file(&old);
-        }
+        retire_v1_service(&p);
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         let body = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>dev.devcloud.app</string><key>ProgramArguments</key><array><string>{}</string></array><key>RunAtLoad</key><true/><key>ProcessType</key><string>Interactive</string></dict></plist>\n", exe()?.display());
         return std::fs::write(&p, body).map_err(|e| e.to_string());
     }
     #[cfg(windows)]
     {
+        if on { retire_v1_service(); }
         let (k, _) = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Windows\CurrentVersion\Run").map_err(|e| e.to_string())?;
         return if on { k.set_value("DeveloperCloud", &format!("\"{}\"", exe()?.display())).map_err(|e| e.to_string()) } else { match k.delete_value("DeveloperCloud") { Ok(()) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) } };
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
         let p = desktop_file().ok_or("no HOME")?;
+        if on { retire_v1_service(); }
         if !on { return match std::fs::remove_file(&p) { Ok(()) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) }; }
         std::fs::create_dir_all(p.parent().unwrap()).map_err(|e| e.to_string())?;
         // Exec quoting per the Desktop Entry spec: wrap in double quotes, escape \ " ` $

@@ -49,6 +49,11 @@ impl Shared {
         self.flush_pending(&e);
         self.send(UserEvent::Wake);
     }
+    /// A save queued during STARTING whose start then failed: it is the repair, so run it as a resave (always ends in a "save" notice, which clears the UI's busy state).
+    fn resave_pending(self: &Arc<Self>, path: PathBuf) {
+        let Some((label, config)) = self.pending_save.lock().unwrap().take() else { return };
+        resave(self.clone(), path, &label, config);
+    }
     /// Sends the save that arrived during STARTING; whoever takes it from the slot (this or `request`) sends it, so it goes out exactly once.
     fn flush_pending(self: &Arc<Self>, e: &Arc<Engine>) {
         let Some((label, config)) = self.pending_save.lock().unwrap().take() else { return };
@@ -79,11 +84,12 @@ impl AppBackend {
     /// Builds the OS gate + Core and runs the lifecycle loop on its own thread. Errors surface as a "start" notice.
     pub fn start(&self, cfg: Config) {
         let (sh, path) = (self.sh.clone(), self.config_path.clone());
-        std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path, true) {
+        std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path.clone(), true) {
             Ok(e) => sh.set_engine(e),
             Err(e) => {
                 *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail()));
                 sh.push(Notice { label: "start".into(), ok: false, code: Some(e.code().into()), message: e.detail() });
+                sh.resave_pending(path);
             }
         });
     }
@@ -166,6 +172,8 @@ impl Backend for AppBackend {
                 // STARTING: queue it for the engine that is coming up; re-check, because it may have come up meanwhile
                 *self.sh.pending_save.lock().unwrap() = Some((label.to_string(), config));
                 if let Some(e) = self.sh.engine() { self.sh.flush_pending(&e); }
+                // the start may have failed between the check above and the queueing: nobody else will take the slot then
+                else if self.sh.startup_error.lock().unwrap().is_some() { self.sh.resave_pending(self.config_path.clone()); }
             }
             return;
         };
@@ -304,6 +312,25 @@ mod tests {
         be.finish_setup(Config { mount, ..cfg }, Some("pw".into()));
         assert!(wait(&|| be.take_notices().iter().any(|n| n.label == "setup" && !n.ok)));
         be.shutdown();
+    }
+
+    /// F21: a save queued during STARTING whose start then fails runs as a resave: a "save" notice comes out and the slot is empty.
+    #[test]
+    fn save_queued_during_a_failing_start_is_resaved_and_answered() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
+        std::fs::create_dir_all(&remote).unwrap();
+        std::fs::write(&root, b"x").unwrap(); // developer_root is a file: the start fails
+        let cfg = Config { developer_root: root, remote_root: remote, state_dir: sd.clone(), idle_secs: 3600, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![], language: String::new() };
+        let be = AppBackend::new(t.path().join("config.toml"), AppLock::acquire(&sd).unwrap().unwrap(), Some(cfg.clone()));
+        be.request("save", Request::SaveConfig { config: Config { idle_secs: 7200, ..cfg.clone() } });
+        assert!(be.sh.pending_save.lock().unwrap().is_some(), "queued while STARTING");
+        be.start(cfg);
+        let mut got = false;
+        for _ in 0..100 { if be.take_notices().iter().any(|n| n.label == "save") { got = true; break; } std::thread::sleep(Duration::from_millis(50)); }
+        assert!(got, "the save is answered, so the UI clears busy");
+        assert!(be.sh.pending_save.lock().unwrap().is_none());
     }
 
     /// F4: "configured" follows config.toml, not the engine, so a slow or failed start never opens the setup wizard.

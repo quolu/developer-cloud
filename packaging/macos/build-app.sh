@@ -42,7 +42,8 @@ for s in 16 32 128 256 512; do
   "$BIN/devcloud-app" --write-icon $((s*2)) "$ICONS/icon_${s}x${s}@2x.png"
 done
 iconutil -c icns "$ICONS" -o "$APP/Contents/Resources/AppIcon.icns"
+xattr -cr "$APP" # no resource forks / AppleDouble before signing
 if [ "$SIGN" = "-" ]; then codesign --force --deep --sign - "$APP"; else codesign --force --options runtime --timestamp --sign "$SIGN" "$APP"; fi
 codesign --verify --strict "$APP" && echo "built $APP"
-cp "$BIN/devcloud" "$OUT/devcloud"
+cp "$BIN/devcloud" "$OUT/devcloud"; xattr -cr "$OUT/devcloud"
 [ "$SIGN" = "-" ] || codesign --force --options runtime --timestamp --sign "$SIGN" "$OUT/devcloud"

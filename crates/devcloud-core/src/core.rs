@@ -16,6 +16,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// Empty, or holding only the gate's marker file (an offline stub left by an older CLI): no user data either way.
 fn dir_is_empty(dir: &std::path::Path) -> bool { fs::read_dir(dir).map(|r| r.flatten().all(|e| e.file_name() == crate::gate::STUB_MARKER)).unwrap_or(false) }
 
+/// The gate of a Core with no OS gate: it serves no stub and refuses to install or remove one.
+struct NoGate;
+impl OsTransparentGate for NoGate {
+    fn install_stub(&self, _: &std::path::Path) -> Result<()> { Err(Error::State("no OS gate in this process".into())) }
+    fn remove_stub_and_activate_local(&self, _: &std::path::Path, _: &std::path::Path) -> Result<()> { Err(Error::State("no OS gate in this process".into())) }
+    fn is_stub(&self, _: &std::path::Path) -> bool { false }
+}
+
+/// Removes the marker file of a marker-only folder (an offline stub, or a stub that never mounted) so the folder is really empty.
+fn clear_marker(dir: &std::path::Path) { let _ = fs::remove_file(dir.join(crate::gate::STUB_MARKER)); }
+
 /// Moves `from` to `to` without ever replacing something that is already there (AlreadyExists instead). Files go through a hard link (atomic, fails if `to` exists), folders through create_dir + rename.
 pub(crate) fn move_noreplace(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
     if fs::symlink_metadata(from)?.is_dir() {
@@ -118,13 +129,15 @@ impl Drop for ExtractSlot<'_> { fn drop(&mut self) { *self.0.0.lock().unwrap() -
 impl Core {
     /// The daemon's Core: settles half-finished transitions first (only the daemon owns the real gate and the staging folders).
     pub fn new(cfg: Config, gate: Arc<dyn OsTransparentGate>) -> Result<Self> {
-        let c = Self::offline(cfg, gate)?;
+        let c = Self::offline(cfg, Some(gate))?;
         c.recover()?;
         Ok(c)
     }
 
     /// For one-shot CLI commands: no recover(), so a status/pin call can never sweep staging or flip another run's HYDRATING/EVICTING rows.
-    pub fn offline(cfg: Config, gate: Arc<dyn OsTransparentGate>) -> Result<Self> {
+    /// `gate` None = no OS gate (one-shot CLI commands never install or remove a stub).
+    pub fn offline(cfg: Config, gate: Option<Arc<dyn OsTransparentGate>>) -> Result<Self> {
+        let gate = gate.unwrap_or_else(|| Arc::new(NoGate) as Arc<dyn OsTransparentGate>);
         fs::create_dir_all(cfg.state_dir.join("locks"))?;
         let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
         let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
@@ -206,7 +219,7 @@ impl Core {
             let dir = self.cfg.project_dir(&r.name);
             let aside = self.cfg.staging_dir().join(format!("{}.evict.tmp", r.name));
             if r.state == State::Evicting && aside.is_dir() && (!dir.exists() || dir_is_empty(&dir)) {
-                if dir.exists() { fs::remove_dir(&dir)?; }
+                if dir.exists() { clear_marker(&dir); fs::remove_dir(&dir)?; }
                 fs::rename(&aside, &dir)?;
                 self.set_state(&r.name, State::Local)?;
             }
@@ -222,7 +235,7 @@ impl Core {
                 State::Mirroring => self.set_state(&r.name, State::Local)?,
                 State::Evicting | State::Hydrating => {
                     // Local body is either still whole (delete had not begun) or already gone; the archive is the source of truth only if the folder is empty/stub.
-                    if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
+                    if self.gate.is_stub(&dir) || !dir.exists() || dir_is_empty(&dir) { if !self.gate.is_stub(&dir) { clear_marker(&dir); } self.gate.install_stub(&dir)?; self.set_state(&r.name, State::Evicted)?; }
                     else { self.set_state(&r.name, State::Local)?; }
                 }
                 // a LOCAL row whose folder is still a stub holds the data of a restore cut off before settle(): finish it
@@ -242,7 +255,7 @@ impl Core {
                 // A real folder with files (the stub never mounted, or the user restored by hand): it holds the data. A stub over it would hide
                 // the files, and the next Restore would make the archive the live copy (RC8 D-RC8-2).
                 if dir.is_dir() && !dir_is_empty(&dir) { self.set_state(&r.name, State::Local)?; continue; }
-                let _ = fs::remove_file(dir.join(crate::gate::STUB_MARKER)); // a marker-only folder is no stub of this gate: the gate stub replaces it
+                clear_marker(&dir); // a marker-only folder is no stub of this gate: the gate stub replaces it
                 self.gate.install_stub(&dir)?;
             }
         }

@@ -6,7 +6,7 @@ Please report vulnerabilities privately through GitHub: **Security → Report a 
 ## What matters most here
 - **Data loss**: any path where a local folder is deleted or overwritten without a verified archive, or an archive overwritten by an empty folder.
 - **Secret exposure**: passwords for network shares must only ever be in the OS secret store, never in config files, `state.sqlite`, command lines or logs.
-- **Local privilege boundaries**: the control socket (`<state_dir>/control.sock`, mode 0600; on Windows loopback TCP guarded by a random token in a user-private file) must be reachable only by the same OS user.
+- **Local privilege boundaries**: the control socket (`<state_dir>/control.sock`, mode 0600; on Windows loopback TCP guarded by a random token in a user-private file) and the macOS loopback WebDAV listener (`127.0.0.1:<random port>`, guarded by a per-run 32-byte HTTP Basic secret passed to `mount_webdav -S -i` over a pty — never in argv, URL, mount table, or keychain — with path traversal rejected with 404 before any restore) must be reachable only by the same OS user.
 
 ## Known limits
 - The Windows control channel uses a token file instead of a named pipe with a user-SID ACL.
