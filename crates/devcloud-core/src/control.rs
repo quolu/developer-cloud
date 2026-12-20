@@ -1,4 +1,4 @@
-//! Port P5 AppControlPort: one control surface for the tray/dashboard (in-process `Engine::handle`) and the CLI (JSON lines over a local socket).
+//! Port P5 AppControlPort: one control surface for the tray/dashboard (in-process `Engine::handle`) and the CLI (JSON lines over a local socket). Contract: docs/architecture.md.
 //! Unix: <state_dir>/control.sock, mode 0600. Elsewhere: loopback TCP + a random token in <state_dir>/control.port (user-private folder).
 use crate::activity::State;
 use crate::config::Config;
@@ -8,7 +8,7 @@ use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Condvar, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,10 +77,13 @@ pub struct Engine {
     shutdown: (Mutex<bool>, Condvar),
     /// Runs once, at the first Shutdown request: the desktop app uses it to quit its window loop (`devcloud stop` must end the app, not only the engine).
     on_shutdown: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// True in the desktop app (it has a window to show); false for `devcloud serve`. Ping and ShowDashboard report it (P5).
+    has_window: AtomicBool,
 }
 
 impl Engine {
-    pub fn new(core: Arc<Core>, config_path: PathBuf) -> Arc<Self> { Arc::new(Self { core, config_path, autostart: Mutex::new(None), shutdown: (Mutex::new(false), Condvar::new()), on_shutdown: Mutex::new(None) }) }
+    pub fn new(core: Arc<Core>, config_path: PathBuf) -> Arc<Self> { Arc::new(Self { core, config_path, autostart: Mutex::new(None), shutdown: (Mutex::new(false), Condvar::new()), on_shutdown: Mutex::new(None), has_window: AtomicBool::new(false) }) }
+    pub fn set_has_window(&self, w: bool) { self.has_window.store(w, Ordering::Relaxed); }
     pub fn set_shutdown_hook(&self, f: Box<dyn FnOnce() + Send>) { *self.on_shutdown.lock().unwrap() = Some(f); }
     pub fn set_autostart_hook(&self, f: AutostartFn) { *self.autostart.lock().unwrap() = Some(f); }
 
@@ -115,8 +118,8 @@ impl Engine {
     pub fn handle(&self, req: Request) -> Response {
         let c = &self.core;
         match req {
-            Request::Ping => Response::ok(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })),
-            Request::ShowDashboard => { c.events.emit(Event::ShowDashboard); Response::ok(()) }
+            Request::Ping => Response::ok(serde_json::json!({ "version": env!("CARGO_PKG_VERSION"), "window": self.has_window.load(Ordering::Relaxed) })),
+            Request::ShowDashboard => { c.events.emit(Event::ShowDashboard); Response::ok(serde_json::json!({ "window": self.has_window.load(Ordering::Relaxed) })) }
             Request::GetSnapshot => Response::from::<Snapshot>(c.snapshot()),
             Request::SubscribeEvents => Response::err("stream", "SubscribeEvents is a stream: use the connection API"),
             Request::Pin { project } => Response::from(c.pin(&project)),

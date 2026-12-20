@@ -3,7 +3,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>dev.devcloud</string>
-  <key>ProgramArguments</key><array><string>/usr/local/bin/devcloud</string><string>/Users/me/.config/devcloud/config.toml</string><string>serve</string></array>
+  <key>ProgramArguments</key><array><string>/usr/local/bin/devcloud</string><string>/Users/me/Library/Application Support/devcloud/config.toml</string><string>serve</string></array>
   <key>RunAtLoad</key><true/>
   <!-- KeepAlive matters: a dead stub server leaves hung mounts; the restart sweeps them (gate-macos start). -->
   <key>KeepAlive</key><true/>

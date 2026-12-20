@@ -132,10 +132,13 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
 }
 
 /// How long mount_smbfs may take to print its Password prompt (the SMB connect comes first), and to finish after the password.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-struct Run { ok: bool, output: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ early: bool }
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Run { pub ok: bool, pub output: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ pub early: bool }
 
 fn read_chunks<R: std::io::Read + Send + 'static>(mut r: R, out: bool, tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>) {
     std::thread::spawn(move || { let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 || tx.send((out, b[..n].to_vec())).is_err() { break; } } });
@@ -175,6 +178,43 @@ fn run_with_password(mut c: Command, pw: &[u8], prompt_wait: std::time::Duration
     Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !sent || gone })
 }
 
+/// Like `run_with_password` for a tool that asks for a user name and a password on its tty (macOS `mount_webdav -i`). Each answer is written only when the tool's
+/// current (unfinished) output line is that prompt: lines printed before it, which may mention both words, never trigger an answer. Same bounds as `run_with_password`
+/// (the child is killed on a timeout; a tool that spawned helpers must have them killed by its caller).
+pub fn run_with_credentials(mut c: Command, user: &[u8], pw: &[u8], prompt_wait: std::time::Duration, limit: std::time::Duration) -> Result<Run> {
+    use std::{io::Write, process::Stdio, sync::mpsc::{self, RecvTimeoutError}, time::Instant};
+    let mut ch = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (tx, rx) = mpsc::channel();
+    read_chunks(ch.stdout.take().unwrap(), true, tx.clone());
+    read_chunks(ch.stderr.take().unwrap(), false, tx);
+    let mut stdin = ch.stdin.take();
+    let (start, mut text, mut tail, mut user_sent, mut pw_sent, mut gone) = (Instant::now(), [String::new(), String::new()], String::new(), false, false, false);
+    let timed_out = loop {
+        let Some(left) = (if user_sent || pw_sent { limit } else { prompt_wait.min(limit) }).checked_sub(start.elapsed()) else { break true };
+        match rx.recv_timeout(left) {
+            Ok((out, b)) => {
+                let s = String::from_utf8_lossy(&b);
+                text[usize::from(!out)].push_str(&s);
+                if !out { continue; }
+                tail.push_str(&s);
+                if let Some(i) = tail.rfind(['\n', '\r']) { tail = tail[i + 1..].to_string(); }
+                let t = tail.to_ascii_lowercase();
+                let answer = if !pw_sent && t.contains("pass") { pw_sent = true; Some(pw) } else if !user_sent && !pw_sent && (t.contains("user") || t.contains("name")) { user_sent = true; Some(user) } else { None };
+                if let (Some(a), Some(i)) = (answer, stdin.as_mut()) { tail.clear(); gone |= i.write_all(a).and_then(|_| i.write_all(b"\n")).and_then(|_| i.flush()).is_err(); }
+            }
+            Err(RecvTimeoutError::Timeout) => break true,
+            Err(RecvTimeoutError::Disconnected) => break false,
+        }
+    };
+    if timed_out {
+        let _ = ch.kill();
+        let _ = ch.wait();
+        return Err(Error::RemoteUnreachable("the server did not answer in time".into()));
+    }
+    let st = ch.wait()?;
+    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !pw_sent || gone })
+}
+
 /// Why a mount_smbfs run failed. While the app's Local Network permission is pending or denied macOS answers LAN sockets with "No route to host" / "Operation not permitted" and the child
 /// exits before asking for the password. A wrong address or a sleeping NAS gives the same signs, so the error (code local_network) carries the tool's own text and the app words both causes.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -199,6 +239,23 @@ mod tests {
     fn password_is_written_only_after_the_prompt() {
         let r = run_with_password(sh("sleep 2; printf 'Password for nas: '; IFS= read -r p; [ \"$p\" = secret123 ] && echo mounted"), b"secret123", SEC * 10, SEC * 20).unwrap();
         assert!(r.ok && !r.early && r.output.contains("mounted"), "{}", r.output);
+    }
+
+    /// mount_webdav -i: user name, then password, each only at its own prompt; a banner line naming both words triggers nothing.
+    #[cfg(unix)]
+    #[test]
+    fn credentials_are_written_at_their_own_prompts() {
+        let script = "echo 'Authentication required: user name and password for host'; sleep 1; printf 'Username: '; IFS= read -r u; printf 'Password: '; IFS= read -r p; [ \"$u:$p\" = devcloud:s3cr3t ] && echo mounted";
+        let r = run_with_credentials(sh(script), b"devcloud", b"s3cr3t", SEC * 10, SEC * 20).unwrap();
+        assert!(r.ok && !r.early && r.output.contains("mounted"), "{}", r.output);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credentials_run_is_bounded_when_no_prompt_comes() {
+        let t = std::time::Instant::now();
+        let e = run_with_credentials(sh("exec sleep 30"), b"u", b"p", SEC, SEC * 5).err().unwrap();
+        assert!(t.elapsed() < SEC * 4 && e.detail() == "the server did not answer in time");
     }
 
     /// z10: a child that never prompts is killed within the bound, with a detail (never empty).

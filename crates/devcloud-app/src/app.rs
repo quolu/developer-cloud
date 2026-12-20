@@ -29,6 +29,8 @@ struct Shared {
     startup_error: Mutex<Option<(String, String)>>,
     /// The config.toml read at launch, so Settings is editable before (or without) a running engine.
     loaded: Mutex<Option<Config>>,
+    /// A settings save made while the engine was still starting: applied as SaveConfig once it is up (never a second engine).
+    pending_save: Mutex<Option<(String, Config)>>,
 }
 
 pub struct AppBackend { config_path: PathBuf, sh: Arc<Shared>, _lock: AppLock }
@@ -42,8 +44,16 @@ impl Shared {
         // `devcloud stop` reaches the engine as Shutdown; the app is only done when its window loop quits, the same way the tray's Quit does
         let sh = self.clone();
         e.set_shutdown_hook(Box::new(move || sh.send(UserEvent::Quit)));
-        std::thread::spawn(move || { let _ = devcloud_runtime::run_cycles(&e); });
+        let e2 = e.clone();
+        std::thread::spawn(move || { let _ = devcloud_runtime::run_cycles(&e2); });
+        self.flush_pending(&e);
         self.send(UserEvent::Wake);
+    }
+    /// Sends the save that arrived during STARTING; whoever takes it from the slot (this or `request`) sends it, so it goes out exactly once.
+    fn flush_pending(self: &Arc<Self>, e: &Arc<Engine>) {
+        let Some((label, config)) = self.pending_save.lock().unwrap().take() else { return };
+        let (e, sh) = (e.clone(), self.clone());
+        std::thread::spawn(move || { let n = notice(&label, e.handle(Request::SaveConfig { config })); sh.push(n); });
     }
 }
 
@@ -57,7 +67,7 @@ impl AppBackend {
     /// `loaded` is the config.toml read at launch (None = first run).
     pub fn new(config_path: PathBuf, lock: AppLock, loaded: Option<Config>) -> Arc<Self> {
         devcloud_core::mount::set_password_provider(Box::new(|server, user| p6::get_smb_password(server, user)));
-        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None), lang_save: Mutex::new(()), configured: AtomicBool::new(loaded.is_some()), startup_error: Mutex::new(None), loaded: Mutex::new(loaded) });
+        let sh = Arc::new(Shared { engine: Mutex::new(None), snap: Mutex::new(None), notices: Mutex::new(vec![]), proxy: Mutex::new(None), lang_save: Mutex::new(()), configured: AtomicBool::new(loaded.is_some()), startup_error: Mutex::new(None), loaded: Mutex::new(loaded), pending_save: Mutex::new(None) });
         let s2 = sh.clone();
         std::thread::spawn(move || pump(s2));
         Arc::new(Self { config_path, sh, _lock: lock })
@@ -69,7 +79,7 @@ impl AppBackend {
     /// Builds the OS gate + Core and runs the lifecycle loop on its own thread. Errors surface as a "start" notice.
     pub fn start(&self, cfg: Config) {
         let (sh, path) = (self.sh.clone(), self.config_path.clone());
-        std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path) {
+        std::thread::spawn(move || match devcloud_runtime::start_engine(cfg, path, true) {
             Ok(e) => sh.set_engine(e),
             Err(e) => {
                 *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail()));
@@ -116,8 +126,10 @@ fn pump(sh: Arc<Shared>) {
         let rx = sub.get_or_insert_with(|| e.core.events.subscribe());
         if let Ok(s) = e.core.snapshot() { *sh.snap.lock().unwrap() = Some(s); }
         announce(&sh);
-        if let Ok(Event::ShowDashboard) = rx.recv_timeout(Duration::from_secs(3)) { sh.send(UserEvent::Show); }
-        while rx.try_recv().is_ok() {}
+        // drain everything queued, but never lose a ShowDashboard among it
+        let mut show = matches!(rx.recv_timeout(Duration::from_secs(3)), Ok(Event::ShowDashboard));
+        while let Ok(ev) = rx.try_recv() { show |= ev == Event::ShowDashboard; }
+        if show { sh.send(UserEvent::Show); }
     }
 }
 
@@ -130,7 +142,7 @@ fn resave(sh: Arc<Shared>, path: PathBuf, label: &str, mut cfg: Config) {
         if let Err(e) = cfg.validate() { return fail(e.code(), e.detail()); }
         if let Err(e) = cfg.save_atomic(&path) { return fail(e.code(), e.detail()); }
         *sh.loaded.lock().unwrap() = Some(cfg.clone());
-        match devcloud_runtime::start_engine(cfg, path) {
+        match devcloud_runtime::start_engine(cfg, path, true) {
             Ok(e) => { *sh.startup_error.lock().unwrap() = None; sh.set_engine(e); sh.push(Notice { label: label.clone(), ok: true, code: None, message: "{\"restart_required\":false}".into() }); }
             Err(e) => { *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail())); fail(e.code(), e.detail()); }
         }
@@ -146,8 +158,15 @@ impl Backend for AppBackend {
 
     fn request(&self, label: &str, req: Request) {
         let Some(e) = self.sh.engine() else {
-            // No engine (it failed to start): saving the settings is how the user repairs it, so write them and try again.
-            if let Request::SaveConfig { config } = req { resave(self.sh.clone(), self.config_path.clone(), label, config); }
+            let Request::SaveConfig { config } = req else { return };
+            if self.sh.startup_error.lock().unwrap().is_some() {
+                // START_FAILED: saving the settings is how the user repairs it, so write them and start again.
+                resave(self.sh.clone(), self.config_path.clone(), label, config);
+            } else {
+                // STARTING: queue it for the engine that is coming up; re-check, because it may have come up meanwhile
+                *self.sh.pending_save.lock().unwrap() = Some((label.to_string(), config));
+                if let Some(e) = self.sh.engine() { self.sh.flush_pending(&e); }
+            }
             return;
         };
         let (label, sh) = (label.to_string(), self.sh.clone());
@@ -177,15 +196,15 @@ impl Backend for AppBackend {
             let Some(sd) = default_state_dir() else { return done(false, t("app.no_data_dir")) };
             cfg.state_dir = sd;
             if let Err(e) = cfg.validate() { return fail(e); }
-            if let (Some(pw), Some(m)) = (&smb_password, &cfg.mount) {
-                let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.to_string(), rest.split('/').next().unwrap_or("").to_string()));
-                let Some((user, host)) = r else { return done(false, t("app.share_incomplete")) };
-                if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e }); }
+            if let Some(m) = &cfg.mount {
+                let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.trim().to_string(), rest.split('/').next().unwrap_or("").trim().to_string()));
+                let Some((user, host)) = r.filter(|(u, h)| !u.is_empty() && !h.is_empty()) else { return done(false, t("app.share_incomplete")) };
+                if let Some(pw) = &smb_password { if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e }); } }
             }
             if let Err(e) = cfg.save_atomic(&path) { return fail(e); }
             sh.configured.store(true, Ordering::Relaxed);
             *sh.loaded.lock().unwrap() = Some(cfg.clone());
-            match devcloud_runtime::start_engine(cfg, path) {
+            match devcloud_runtime::start_engine(cfg, path, true) {
                 Ok(e) => { sh.set_engine(e); done(true, String::new()) }
                 Err(e) => { *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail())); fail(e) }
             }
@@ -214,8 +233,9 @@ impl Backend for AppBackend {
     }
 
     fn relaunch(&self) {
-        if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).arg("--relaunch").spawn(); }
-        self.sh.send(UserEvent::Quit);
+        // quit only once the new process exists: a failed spawn must not leave the user with no app
+        let spawned = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--relaunch").spawn());
+        match spawned { Ok(_) => self.sh.send(UserEvent::Quit), Err(e) => self.sh.push(Notice { label: "relaunch".into(), ok: false, code: None, message: e.to_string() }) }
     }
     fn now(&self) -> u64 { devcloud_core::core::now() }
     fn default_developer_root(&self) -> Option<PathBuf> { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("Developer")).filter(|p| p.is_dir()) }
@@ -256,6 +276,33 @@ mod tests {
         be.set_language("");
         assert!(wait(&|| be.config().map_or(false, |c| c.language.is_empty())), "System = empty in config");
         assert!(devcloud_core::control::Client::connect(&sd).unwrap().call(&Request::Ping).unwrap().ok, "the CLI reaches the app's engine");
+        be.shutdown();
+    }
+
+    /// F6: a save made while the engine is still starting waits for it and is applied once; it never starts a second engine.
+    /// F9: the wizard does not report success for a share without a user. F10: the app's daemon answers that it has a window.
+    #[test]
+    fn save_during_starting_waits_for_the_engine_and_setup_needs_a_user() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let (root, remote, sd) = (t.path().join("Dev"), t.path().join("arch"), t.path().join("state"));
+        for d in [&root, &remote] { std::fs::create_dir_all(d).unwrap(); }
+        let cfg = Config { developer_root: root, remote_root: remote, state_dir: sd.clone(), idle_secs: 3600, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![], language: String::new() };
+        let cp = t.path().join("config.toml");
+        cfg.save_atomic(&cp).unwrap();
+        let be = AppBackend::new(cp, AppLock::acquire(&sd).unwrap().unwrap(), Some(cfg.clone()));
+        be.request("save", Request::SaveConfig { config: Config { idle_secs: 7200, ..cfg.clone() } });
+        assert!(be.sh.engine().is_none() && be.sh.pending_save.lock().unwrap().is_some() && be.take_notices().is_empty(), "queued, no second engine, no failure");
+        be.start(cfg.clone());
+        let wait = |f: &dyn Fn() -> bool| { for _ in 0..600 { if f() { return true; } std::thread::sleep(Duration::from_millis(50)); } false };
+        assert!(wait(&|| be.take_notices().iter().any(|n| n.label == "save" && n.ok)), "applied once the engine is up");
+        assert_eq!(be.config().unwrap().idle_secs, 7200);
+        let r = devcloud_core::control::Client::connect(&sd).unwrap().call(&Request::Ping).unwrap();
+        assert_eq!(r.data.unwrap()["window"], true);
+        // wizard: a share address with no user is not a finished setup
+        let mount = Some(devcloud_core::config::MountConfig { share_url: "smb://@nas.local/share".into(), mountpoint: None });
+        be.finish_setup(Config { mount, ..cfg }, Some("pw".into()));
+        assert!(wait(&|| be.take_notices().iter().any(|n| n.label == "setup" && !n.ok)));
         be.shutdown();
     }
 

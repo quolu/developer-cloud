@@ -7,6 +7,10 @@ Server contract that the Core already satisfies: archives are written to `<name>
 (`std::fs::rename`: `MoveFileExW(MOVEFILE_REPLACE_EXISTING)` on Windows, `rename(2)` elsewhere), so servers that refuse non-replacing renames
 (Samba: NT_STATUS_OBJECT_NAME_COLLISION) work. If the server enforces SMB3 encryption, the OS client must negotiate it (per OS below).
 
+## Credentials (port P4)
+
+The app stores the SMB password in the OS secret store as service `devcloud-smb:<host>`, account `<user>` (host and user trimmed), from the setup wizard or Settings. The core reads that entry when it mounts. The per-OS tools below are only for a headless `devcloud serve` without the app.
+
 ## Conventions per OS (service account `<user>`, server `<host>`, share `<share>`; values come from the site, never from this repo)
 
 | OS | remote_root | Credential store (never in config.toml, never in the repo) | Client setting |

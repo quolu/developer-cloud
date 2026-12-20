@@ -1,0 +1,21 @@
+Third-party notices
+
+Developer Cloud itself is licensed under the MIT License (see LICENSE). Its desktop window uses egui (epaint_default_fonts 0.34.3), which embeds the four unmodified default fonts below. Each font remains under its own licence; the full licence texts accompany this file.
+
+- Ubuntu-Light
+  Copyright: Copyright 2011 Canonical Ltd.  Licensed under the Ubuntu Font Licence 1.0 Ubuntu and Canonical are registered trademarks of Canonical Ltd.
+  Licence: Ubuntu Font Licence 1.0 (see UFL.txt)
+
+- NotoEmoji-Regular
+  Copyright: Copyright 2013 Google Inc. All Rights Reserved.
+  Licence: SIL Open Font License 1.1 (see OFL.txt)
+
+- Hack-Regular
+  Copyright: Copyright (c) 2018 Source Foundry Authors; Bitstream Vera Sans Mono Copyright (c) 2003 by Bitstream, Inc. (Reserved Font Names "Bitstream" and "Vera"); DejaVu modifications in the public domain.
+  Licence: MIT License and Bitstream Vera License (see Hack-LICENSE.txt)
+
+- emoji-icon-font
+  Copyright: Copyright (c) 2014 John Slegers
+  Licence: MIT License (see emoji-icon-font-LICENSE.txt)
+
+Rust library dependencies linked into Developer Cloud are licensed under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, or equivalent permissive terms (checked in CI by scripts/check-licenses.py).

@@ -27,21 +27,28 @@ fn main() {
     // A config we cannot read is kept aside (one copy) and the setup wizard opens, so the user can fix it instead of seeing a dead tray icon.
     let cfg = match config_path.is_file().then(|| Config::load(&config_path)) {
         Some(Ok(c)) => Some(c),
-        Some(Err(e)) => { eprintln!("config unreadable ({e}); moved to config.toml.broken"); let _ = std::fs::rename(&config_path, config_path.with_extension("toml.broken")); None }
+        Some(Err(e)) => match std::fs::rename(&config_path, config_path.with_extension("toml.broken")) {
+            Ok(()) => { eprintln!("config unreadable ({e}); moved to config.toml.broken"); None }
+            Err(r) => { eprintln!("config unreadable ({e}) and could not be moved aside ({r}): leaving it untouched"); std::process::exit(1) } // the wizard's save would overwrite the only copy
+        },
         None => None,
     };
     let Some(state_dir) = cfg.as_ref().map(|c| c.state_dir.clone()).or_else(default_state_dir) else { eprintln!("no per-user data folder"); std::process::exit(1) };
+    i18n::set_language(cfg.as_ref().map_or("", |c| c.language.as_str()));
     // A relaunch starts while the old process is still exiting: wait for its lock.
     let t = Instant::now();
     let lock = loop {
         match AppLock::acquire(&state_dir) {
             Ok(Some(l)) => break l,
             Ok(None) if relaunch && t.elapsed() < Duration::from_secs(15) => std::thread::sleep(Duration::from_millis(200)),
-            Ok(None) => { if let Ok(mut c) = Client::connect(&state_dir) { let _ = c.call(&Request::ShowDashboard); } return; } // already running: raise its window and leave
+            Ok(None) => { // already running: raise its window and leave; a headless `devcloud serve` has none, so say what is running and how to stop it
+                let headless = Client::connect(&state_dir).ok().and_then(|mut c| c.call(&Request::ShowDashboard).ok()).and_then(|r| r.data).and_then(|d| d["window"].as_bool()) == Some(false);
+                if headless { rfd::MessageDialog::new().set_title(i18n::t("app.name")).set_description(i18n::t("app.headless_running")).set_level(rfd::MessageLevel::Info).show(); }
+                return;
+            }
             Err(e) => { eprintln!("lock: {e}"); std::process::exit(1) }
         }
     };
-    i18n::set_language(cfg.as_ref().map_or("", |c| c.language.as_str()));
     let backend = app::AppBackend::new(config_path, lock, cfg.clone());
     if let Some(c) = cfg { backend.start(c); }
     if let Err(e) = window::run(backend, args.iter().any(|a| a == "--show")) { eprintln!("error: {e}"); std::process::exit(1) }

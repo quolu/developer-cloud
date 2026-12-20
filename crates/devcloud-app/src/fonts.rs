@@ -1,4 +1,4 @@
-//! OS-installed fallback fonts for egui, so no script renders as boxes and nothing big is bundled in the binary.
+//! OS-installed fallback fonts for egui, so no script renders as boxes. Only egui's small default fonts are bundled (licences: packaging/notices/).
 //! Only the fonts for the active language are loaded (the language picker also loads every script so each native name is readable).
 use std::path::PathBuf;
 

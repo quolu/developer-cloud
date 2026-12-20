@@ -527,7 +527,7 @@ fn evicted_with_core(gate: Arc<FillGate>) -> (Env, Core) {
     (e, c)
 }
 
-/// fox (RC13 live deploy): a placeholder an earlier restore already filled (with the same tree) is restored, not stuck on the first existing folder.
+/// A placeholder an earlier restore already filled (with the same tree) is restored, not stuck on the first existing folder.
 #[test]
 fn restore_into_an_already_filled_placeholder_completes_without_loss() {
     let (e, c) = evicted_with_core(FillGate::new(None));
@@ -578,7 +578,7 @@ fn leftover_extract_is_deleted_where_the_restore_fills_in_place() {
     assert!(e.root.join("p1/src/a.txt").exists());
 }
 
-/// fox: every caller parked on the project lock started its own full extract after a failed one. A caller that waited gets the failure; a new caller retries.
+/// Every caller parked on the project lock started its own full extract after a failed one. A caller that waited gets the failure; a new caller retries.
 #[test]
 fn callers_parked_during_a_failed_restore_get_its_failure_not_a_new_extract() {
     use std::sync::atomic::Ordering;
@@ -683,4 +683,27 @@ fn restores_beyond_the_limit_queue() {
     for h in hs { assert!(h.join().unwrap()); }
     let max = gate.max.load(SeqCst);
     assert!((2..=3).contains(&max), "up to 3 extracts at once, saw {max}");
+}
+
+/// Phase-2 F1: an offline evict leaves a marker-only folder; the daemon that starts next must put the gate stub back (row stays EVICTED) and a cycle must not overwrite the archive.
+#[test]
+fn offline_evict_then_daemon_start_keeps_the_archive() {
+    struct RealLike;
+    impl OsTransparentGate for RealLike { // a real gate does not call a marker-only folder a stub
+        fn install_stub(&self, d: &Path) -> devcloud_core::Result<()> { MarkerGate.install_stub(d) }
+        fn remove_stub_and_activate_local(&self, d: &Path, s: &Path) -> devcloud_core::Result<()> { MarkerGate.remove_stub_and_activate_local(d, s) }
+        fn is_stub(&self, _: &Path) -> bool { false }
+    }
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    assert!(e.core.evict_at("p1", u64::MAX / 2).unwrap()); // what the old offline CLI did
+    let meta = |r: &Path| fs::read_to_string(r.join("p1.meta.json")).unwrap();
+    let before = meta(&e.remote);
+    let daemon = Core::new(e.core.cfg.clone(), Arc::new(RealLike)).unwrap();
+    daemon.restore_stubs().unwrap();
+    assert_eq!(format!("{:?}", daemon.status().unwrap()[0].state), "Evicted");
+    assert!(e.root.join("p1/.devcloud-stub").exists() && !e.root.join("p1/src").exists());
+    daemon.cycle().unwrap();
+    assert_eq!(meta(&e.remote), before, "archive intact");
+    assert!(daemon.hydrate("p1").unwrap() && e.root.join("p1/src/a.txt").exists());
 }
