@@ -132,6 +132,7 @@
  "err.io": "En filhandling mislykkedes: {detail}",
  "err.checksum": "Arkivet bestod ikke integritetskontrollen, så intet er ændret ({detail}).",
  "err.unsafe": "Denne mappe kan ikke flyttes sikkert lige nu, fordi noget stadig bruger den.",
+ "err.archive_changed": "Arkivet på delingen er ændret siden sidste spejling; det nyere arkiv blev gendannet.",
  "err.generic": "Noget gik galt: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

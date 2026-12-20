@@ -132,6 +132,7 @@
  "err.io": "檔案操作失敗：{detail}",
  "err.checksum": "封存未通過完整性檢查，因此未做任何變更（{detail}）。",
  "err.unsafe": "此資料夾目前仍被佔用，暫時無法安全移動。",
+ "err.archive_changed": "共用空間上的封存自上次鏡像後已變更，已還原較新的封存。",
  "err.generic": "發生了一些問題：{detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

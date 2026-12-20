@@ -219,7 +219,7 @@ impl Core {
         Ok(Flight(f))
     }
 
-    /// Crash recovery: sweep every .tmp, settle half-finished transitions.
+    /// Crash recovery: sweep the share's interrupted archive writes, settle half-finished transitions.
     pub fn recover(&self) -> Result<()> {
         // An eviction that died after moving the body aside but before the stub was usable: the aside copy is the only whole local body, put it back BEFORE sweeping *.tmp.
         let rows = self.db().list()?; // released before set_state below: the DB mutex is not re-entrant
@@ -253,7 +253,6 @@ impl Core {
         }
         // an old stub dir left by a restore may hold a user write: keep it before the blanket sweep deletes every *.tmp
         for r in self.db().list()? { self.keep_leftover(&r.name, &crate::gate::staged_path(&self.cfg.staging_dir(), &r.name))?; }
-        archive::sweep_tmp(&self.cfg.staging_dir())?;
         if self.remote_up().is_ok() { archive::sweep_tmp(&self.hot().remote_root)?; }
         let rows = self.db().list()?;
         for r in rows {
@@ -479,6 +478,11 @@ impl Core {
         self.set_state(project, State::Local)?;
         self.gate.settle(&dir)?;
         let (m, fp) = m;
+        // The restore itself never waits on this: a changed archive is the newer data, the user is only told which one came back.
+        if !row.remote_sha.is_empty() && row.remote_sha != m.sha256 {
+            let short = |s: &str| s[..s.len().min(8)].to_string();
+            self.events.emit(Event::Error { project: project.into(), message: format!("{} -> {}", short(&row.remote_sha), short(&m.sha256)), code: "archive_changed".into() });
+        }
         let d = self.db();
         d.set_mirror(project, &fp, &m)?; // any file the live folder has beyond the extract makes the next mirror rewrite the archive
         d.touch(project, now())?;

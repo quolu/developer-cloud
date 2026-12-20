@@ -132,6 +132,7 @@
  "err.io": "A file operation failed: {detail}",
  "err.checksum": "The archive failed its integrity check, so nothing was changed ({detail}).",
  "err.unsafe": "This folder cannot be moved safely right now because something is still using it.",
+ "err.archive_changed": "The archive on the share changed since the last mirror; the newer archive was restored.",
  "err.generic": "Something went wrong: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

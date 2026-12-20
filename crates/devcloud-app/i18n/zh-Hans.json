@@ -132,6 +132,7 @@
  "err.io": "文件操作失败：{detail}",
  "err.checksum": "归档未通过完整性检查，因此未做任何更改（{detail}）。",
  "err.unsafe": "此文件夹目前仍被占用，暂时无法安全移动。",
+ "err.archive_changed": "共享上的归档自上次镜像后已更改，已恢复较新的归档。",
  "err.generic": "出了点问题：{detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

@@ -132,6 +132,7 @@
  "err.io": "En filoperasjon mislyktes: {detail}",
  "err.checksum": "Arkivet besto ikke integritetskontrollen, så ingenting ble endret ({detail}).",
  "err.unsafe": "Denne mappen kan ikke flyttes trygt akkurat nå, fordi noe fortsatt bruker den.",
+ "err.archive_changed": "Arkivet på delingen er endret siden siste speiling; det nyere arkivet ble gjenopprettet.",
  "err.generic": "Noe gikk galt: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

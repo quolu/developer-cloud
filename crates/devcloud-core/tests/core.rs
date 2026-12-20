@@ -806,3 +806,32 @@ fn hydrate_and_evict_while_activation_is_pending_change_nothing() {
     assert_eq!(fs::read_to_string(staged.join("live.txt")).unwrap(), "live");
     assert!(matches!(c.evict_at("p1", u64::MAX / 2), Err(Error::Unsafe { .. })));
 }
+
+#[test]
+fn restore_of_a_changed_archive_completes_and_reports_archive_changed() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    make_project(&e.root, "p2");
+    fs::write(e.root.join("p2/only-in-p2.txt"), "newer").unwrap();
+    e.core.evict_at("p1", u64::MAX / 2).unwrap();
+    e.core.evict_at("p2", u64::MAX / 2).unwrap();
+    // another valid archive + meta takes p1's place on the share (a second machine mirrored it)
+    fs::copy(e.remote.join("p2.tar.zst"), e.remote.join("p1.tar.zst")).unwrap();
+    let mut meta: serde_json::Value = serde_json::from_slice(&fs::read(e.remote.join("p2.meta.json")).unwrap()).unwrap();
+    meta["project"] = "p1".into();
+    fs::write(e.remote.join("p1.meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    let rx = e.core.events.subscribe();
+    assert!(e.core.hydrate("p1").unwrap(), "the restore is never refused");
+    assert!(e.root.join("p1/only-in-p2.txt").exists(), "the newer archive came back");
+    assert!(rx.try_iter().any(|ev| matches!(ev, devcloud_core::events::Event::Error { project, code, .. } if project == "p1" && code == "archive_changed")));
+}
+
+#[test]
+fn restore_of_the_archive_we_mirrored_reports_nothing() {
+    let e = env(&[]);
+    make_project(&e.root, "p1");
+    e.core.evict_at("p1", u64::MAX / 2).unwrap();
+    let rx = e.core.events.subscribe();
+    assert!(e.core.hydrate("p1").unwrap());
+    assert!(!rx.try_iter().any(|ev| matches!(ev, devcloud_core::events::Event::Error { code, .. } if code == "archive_changed")));
+}

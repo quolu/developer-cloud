@@ -132,6 +132,7 @@
  "err.io": "ファイルの操作に失敗しました: {detail}",
  "err.checksum": "アーカイブの整合性チェックに失敗したため、何も変更していません（{detail}）。",
  "err.unsafe": "このフォルダは、今も何かが使っているため、安全に移せません。",
+ "err.archive_changed": "共有上のアーカイブが前回のバックアップ以降に変わっていたため、新しい方のアーカイブを復元しました。",
  "err.generic": "問題が起きました: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

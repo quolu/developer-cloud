@@ -132,6 +132,7 @@
  "err.io": "A fájlművelet sikertelen: {detail}",
  "err.checksum": "Az archívum nem felelt meg az integritásellenőrzésen, ezért semmi sem változott ({detail}).",
  "err.unsafe": "Ez a mappa most nem helyezhető át biztonságosan, mert még használja valami.",
+ "err.archive_changed": "A megosztáson lévő archívum az utolsó tükrözés óta megváltozott; az újabb archívumot állítottuk vissza.",
  "err.generic": "Valami elromlott: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

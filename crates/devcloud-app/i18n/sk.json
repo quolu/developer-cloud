@@ -132,6 +132,7 @@
  "err.io": "Operácia so súborom zlyhala: {detail}",
  "err.checksum": "Archív neprešiel kontrolou integrity, preto sa nič nezmenilo ({detail}).",
  "err.unsafe": "Tento priečinok sa momentálne nedá bezpečne presunúť, pretože ho ešte niečo používa.",
+ "err.archive_changed": "Archív na zdieľanom úložisku sa od posledného zrkadlenia zmenil; obnovil sa novší archív.",
  "err.generic": "Niečo sa pokazilo: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

@@ -132,6 +132,7 @@
  "err.io": "Une opération sur les fichiers a échoué : {detail}",
  "err.checksum": "L’archive n’a pas réussi le contrôle d’intégrité, donc rien n’a été modifié ({detail}).",
  "err.unsafe": "Ce dossier ne peut pas être déplacé en toute sécurité pour le moment, car quelque chose l’utilise encore.",
+ "err.archive_changed": "L'archive sur le partage a changé depuis le dernier miroir ; l'archive la plus récente a été restaurée.",
  "err.generic": "Un problème est survenu : {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

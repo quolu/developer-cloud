@@ -6,5 +6,5 @@ license.workspace = true
 
 [dependencies]
 devcloud-core = { path = "../devcloud-core" }
-fuser = { version = "0.15", default-features = false }
+fuser = { version = "0.16", default-features = false }
 libc = "0.2"

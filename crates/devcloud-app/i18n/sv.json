@@ -132,6 +132,7 @@
  "err.io": "En filåtgärd misslyckades: {detail}",
  "err.checksum": "Arkivet klarade inte integritetskontrollen, så ingenting ändrades ({detail}).",
  "err.unsafe": "Den här mappen kan inte flyttas säkert just nu eftersom något fortfarande använder den.",
+ "err.archive_changed": "Arkivet på resursen har ändrats sedan den senaste speglingen; det nyare arkivet återställdes.",
  "err.generic": "Något gick fel: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

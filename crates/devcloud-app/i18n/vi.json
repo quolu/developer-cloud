@@ -132,6 +132,7 @@
  "err.io": "Thao tác với tệp không thành công: {detail}",
  "err.checksum": "Kho lưu trữ không qua được bước kiểm tra toàn vẹn nên chưa có gì bị thay đổi ({detail}).",
  "err.unsafe": "Hiện chưa thể chuyển thư mục này an toàn vì vẫn có thứ đang dùng nó.",
+ "err.archive_changed": "Kho lưu trữ trên thư mục chia sẻ đã thay đổi kể từ lần sao lưu gần nhất; đã khôi phục kho lưu trữ mới hơn.",
  "err.generic": "Đã xảy ra lỗi: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",

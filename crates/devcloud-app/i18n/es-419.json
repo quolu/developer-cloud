@@ -132,6 +132,7 @@
  "err.io": "Falló una operación con archivos: {detail}",
  "err.checksum": "El archivo no pasó la verificación de integridad, así que no se cambió nada ({detail}).",
  "err.unsafe": "Por ahora esta carpeta no se puede mover de forma segura porque algo todavía la está usando.",
+ "err.archive_changed": "El archivo en el recurso compartido cambió desde la última copia; se restauró el archivo más reciente.",
  "err.generic": "Algo salió mal: {detail}",
  "log.state_changed": "{project}: {state}",
  "log.error": "{project}: {error}",
