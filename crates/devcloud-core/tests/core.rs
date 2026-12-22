@@ -111,7 +111,7 @@ fn external_worktree_pins_until_worktree_is_gone() {
     let meta = e.root.join("base/.git/worktrees/wt");
     fs::create_dir_all(&meta).unwrap();
     fs::write(meta.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
-    assert!(safety::external_worktree(&e.root.join("base")).is_some());
+    assert!(safety::external_worktree(&e.root.join("base"), &|_| false).is_some());
     assert!(matches!(e.core.evict_at("base", u64::MAX / 2), Err(Error::Unsafe { .. })));
     fs::remove_dir_all(&wt).unwrap();
     assert!(e.core.evict_at("base", u64::MAX / 2).unwrap(), "stale worktree entry no longer pins");

@@ -1,5 +1,5 @@
-use crate::guard;
-use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, Error, Result};
+use crate::{guard, meta};
+use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, tree::TreeFn, Error, Result};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::{BufReader, Read, Write};
@@ -18,7 +18,7 @@ enum Phase { Stub, Working, Ready(PathBuf), Failed }
 
 struct Project { dir: PathBuf, phase: Mutex<Phase>, cv: Condvar, last: Mutex<std::time::Instant> }
 /// `secret`: this run's HTTP Basic password (guard::new_secret); a request without it gets 401 before anything is looked up or restored.
-struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, secret: String }
+struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, tree: OnceLock<TreeFn>, secret: String }
 
 pub struct MacGate { shared: Arc<Shared>, port: u16 }
 
@@ -38,7 +38,7 @@ impl MacGate {
         let l = TcpListener::bind("127.0.0.1:0").map_err(io)?;
         let port = l.local_addr().map_err(io)?.port();
         trace(format!("http server on 127.0.0.1:{port}"));
-        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), secret });
+        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), secret });
         let s = shared.clone();
         let limit = ConnLimit::default();
         std::thread::spawn(move || for c in l.incoming().flatten() {
@@ -48,7 +48,7 @@ impl MacGate {
         });
         Ok(Arc::new(Self { shared, port }))
     }
-    pub fn bind(&self, f: HydrateFn) { let _ = self.shared.hydrate.set(f); }
+    pub fn bind(&self, f: HydrateFn, t: TreeFn) { let _ = self.shared.hydrate.set(f); let _ = self.shared.tree.set(t); }
 }
 
 /// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
@@ -159,13 +159,6 @@ fn http_date(s: i64) -> String {
 }
 fn iso(s: i64) -> String { let (y, m, d, h, mi, se, _) = civil(s); format!("{y}-{m:02}-{d:02}T{h:02}:{mi:02}:{se:02}Z") }
 
-/// Names Finder, Spotlight (mds probes every new volume with .metadata_never_index_unless_rootfs and friends) and webdavfs ask for
-/// right after a mount; answering them 404 keeps an untouched stub unrestored (seen on a real ~/Developer, never under /tmp).
-fn is_probe(n: &str) -> bool {
-    n.starts_with("._") || n.starts_with(".metadata_") || n.starts_with(".Trash") || n.starts_with(".com.apple.")
-        || matches!(n, ".hidden" | ".DS_Store" | ".localized" | "Contents" | ".Spotlight-V100" | ".fseventsd" | ".TemporaryItems" | ".VolumeIcon.icns" | ".disk_label")
-}
-
 fn send(w: &mut TcpStream, code: u16, reason: &str, ctype: &str, extra: &[(&str, String)], body: &[u8], head: bool) -> std::io::Result<()> {
     // One request per connection: webdavfs_agent pools keep-alive sockets per mount, and idle ones used up MAX_CONNS past ~20 mounts.
     write!(w, "HTTP/1.1 {code} {reason}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\n", body.len())?;
@@ -210,23 +203,37 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
         // a bad path is refused before anything can start a restore
         let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
         let ready = p.phase.lock().unwrap().clone();
-        // Stub root metadata, volume probes: answered without restoring.
-        if matches!(ready, Phase::Stub | Phase::Failed) {
-            if method == "PROPFIND" && rel.is_empty() && depth == "0" { return propfind(&mut w, &path, &[(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok(), true)]); }
-            if rel.split('/').next().map_or(false, is_probe) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
+        // Until the folder is restored, listing and metadata come from the tree manifest; only reading a file's bytes restores.
+        if !matches!(ready, Phase::Ready(_)) {
+            let tree = || sh.tree.get().ok_or_else(|| Error::State("no tree bound".into())).and_then(|t| t(&name));
+            match meta::answer(&method, &depth, &safe.to_string_lossy(), tree) {
+                meta::Answer::Restore => {}
+                meta::Answer::Root => return propfind(&mut w, &[stat_res(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok().as_ref(), true)]),
+                meta::Answer::List(items) => {
+                    let list: Vec<Res> = items.into_iter().map(|i| Res { href: match &i.name { Some(n) => format!("{}/{n}", path.trim_end_matches('/')), None => path.clone() }, mtime: i.mtime as i64, ctime: i.mtime as i64, size: i.size, dir: i.dir }).collect();
+                    return propfind(&mut w, &list);
+                }
+                meta::Answer::Head(i) => {
+                    write!(w, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\nLast-Modified: {}\r\nConnection: close\r\n\r\n", i.size, http_date(i.mtime as i64))?;
+                    return w.flush();
+                }
+                meta::Answer::Empty => return send(&mut w, 200, "OK", "application/octet-stream", &[], b"", method == "HEAD"),
+                meta::Answer::NotFound => return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"),
+                meta::Answer::Unavailable => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"", method == "HEAD"),
+            }
         }
         let staged = match wait_ready(&sh, &name, &p) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
         let real = staged.join(&safe);
         trace(format!("serving {}", real.display()));
         let Ok(m) = std::fs::symlink_metadata(&real) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
         if method == "PROPFIND" {
-            let mut ents = vec![(path.clone(), Some(m.clone()), m.is_dir())];
+            let mut ents = vec![stat_res(path.clone(), Some(&m), m.is_dir())];
             if depth != "0" && m.is_dir() {
                 let mut v: Vec<_> = std::fs::read_dir(&real)?.flatten().collect();
                 v.sort_by_key(|e| e.file_name());
-                for e in v { if let Ok(em) = std::fs::symlink_metadata(e.path()) { let isd = em.is_dir(); ents.push((format!("{}/{}", path.trim_end_matches('/'), e.file_name().to_string_lossy()), Some(em), isd)); } }
+                for e in v { if let Ok(em) = std::fs::symlink_metadata(e.path()) { let isd = em.is_dir(); ents.push(stat_res(format!("{}/{}", path.trim_end_matches('/'), e.file_name().to_string_lossy()), Some(&em), isd)); } }
             }
-            return propfind(&mut w, &path, &ents);
+            return propfind(&mut w, &ents);
         }
         if !guard::inside(&staged, &real) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
         // streamed from the opened file (checked by `inside` above): a large file is never held in memory whole
@@ -268,12 +275,14 @@ fn wait_ready(sh: &Arc<Shared>, name: &str, p: &Arc<Project>) -> Option<PathBuf>
     }
 }
 
-fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Metadata>, bool)]) -> std::io::Result<()> {
+struct Res { href: String, mtime: i64, ctime: i64, size: u64, dir: bool }
+fn stat_res(href: String, m: Option<&std::fs::Metadata>, dir: bool) -> Res { let (mtime, ctime, size) = m.map_or((0, 0, 0), |m| (m.mtime(), m.ctime(), m.len())); Res { href, mtime, ctime, size, dir } }
+
+fn propfind(w: &mut TcpStream, ents: &[Res]) -> std::io::Result<()> {
     let mut o = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
-    for (href, m, d) in ents {
-        let (mt, ct, sz) = m.as_ref().map_or((0, 0, 0), |m| (m.mtime(), m.ctime(), m.len()));
+    for Res { href, mtime: mt, ctime: ct, size: sz, dir: d } in ents {
         let href: String = href.split('/').map(|s| pct(s)).collect::<Vec<_>>().join("/");
-        o += &format!("<D:response><D:href>{}</D:href><D:propstat><D:prop><D:resourcetype>{}</D:resourcetype><D:getcontentlength>{}</D:getcontentlength><D:getlastmodified>{}</D:getlastmodified><D:creationdate>{}</D:creationdate></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", xml(&href), if *d { "<D:collection/>" } else { "" }, if *d { 0 } else { sz }, http_date(mt), iso(ct));
+        o += &format!("<D:response><D:href>{}</D:href><D:propstat><D:prop><D:resourcetype>{}</D:resourcetype><D:getcontentlength>{}</D:getcontentlength><D:getlastmodified>{}</D:getlastmodified><D:creationdate>{}</D:creationdate></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", xml(&href), if *d { "<D:collection/>" } else { "" }, if *d { 0 } else { *sz }, http_date(*mt), iso(*ct));
     }
     o += "</D:multistatus>";
     send(w, 207, "Multi-Status", "text/xml; charset=utf-8", &[], o.as_bytes(), false)

@@ -11,6 +11,7 @@ $p = Start-Process $exe -ArgumentList "$t\config.toml","serve","--evict-now","p"
 for ($i=0; $i -lt 100 -and -not ((Get-Content "$t\out.log" -ErrorAction SilentlyContinue) -match 'ready'); $i++) { Start-Sleep -Milliseconds 200 }
 "[0] " + ((Get-Content "$t\out.log") -join ' ') + " | share: " + ((Get-ChildItem $share).Name -join ' ') + " | attrs: " + (Get-Item "$dev\p" -Force).Attributes
 $x = @(Get-ChildItem $dev -Force); "[1] parent listing ok, staging exists: " + (Test-Path "$dev\.devcloud-staging\p.tmp") + " (expect False)"
+$y = @(Get-ChildItem "$dev\p" -Recurse -Force); "[1b] recursive listing: $($y.Count) entries, staging exists: " + (Test-Path "$dev\.devcloud-staging\p.tmp") + " (expect False)"
 $s = Get-Date; $c = Get-Content "$dev\p\sub\a.txt"; "[2] read '$c' after {0:N1}s" -f ((Get-Date)-$s).TotalSeconds
 Start-Sleep 1
 "[3] attrs after: " + (Get-Item "$dev\p" -Force).Attributes + " | .git: " + (Test-Path "$dev\p\.git")

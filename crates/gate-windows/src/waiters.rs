@@ -1,4 +1,4 @@
-//! Bookkeeping of the FETCH_PLACEHOLDERS callbacks that wait for a project's restore.
+//! Bookkeeping of the cfapi callbacks (FETCH_DATA, delete, rename) that wait for a project's restore.
 //!
 //! Why: CfRevertPlaceholder (the last step of a restore) blocks until every callback of that folder has been completed.
 //! A callback that waits for the restore's per-project lock therefore deadlocks it (RC4 W1). So: every waiting callback is
@@ -30,6 +30,8 @@ impl<T> Waiters<T> {
         s.activated = true;
         std::mem::take(&mut s.waiting).into_iter().map(|(_, t)| t).collect()
     }
+    /// True from `activate` until `settled`: the folder is being (or has been) filled.
+    pub fn is_activated(&self, project: &str) -> bool { self.m.lock().unwrap().get(project).is_some_and(|s| s.activated) }
     /// Takes back one's own entry; None = it was released by `activate` already.
     pub fn take(&self, project: &str, id: u64) -> Option<T> {
         let mut m = self.m.lock().unwrap();

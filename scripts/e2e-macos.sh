@@ -15,6 +15,8 @@ TS(){ python3 -c "import time;t=time.time();print('%d.%03d'%(t%1000,(t*1000)%100
 echo "script t0=$(TS)"
 echo "[0] evicted + stub mounted: $(grep -c 'evicted: Ok(true)' "$T/out.log") stub mounts=$(mount | grep -c "Developer/p"); archive files: $(ls "$T/share" | tr '\n' ' ')"
 echo "ls start $(TS)"; ls -l "$T/Developer" >/dev/null; echo "ls end $(TS)"; echo "[1] parent ls: staging dirs=$(ls -A "$T/Developer/.devcloud-staging" 2>/dev/null | wc -l) (expect 0)"
+ls -lR "$T/Developer/p" >/dev/null; stat "$T/Developer/p/sub/a.txt" >/dev/null; cat "$T/Developer/p/.metadata_never_index"
+[ "$(mount | grep -c "Developer/p")" = 1 ] && [ -z "$(ls -A "$T/Developer/.devcloud-staging" 2>/dev/null)" ] && echo "[1b] listing/stat/Spotlight opt-out restore nothing PASS" || { echo "[1b] FAIL" >&2; cat "$T/err.log"; exit 1; }
 S=$(date +%s); echo "cat at $(date +%S).$(python3 -c "import time;print(int(time.time()*1000)%1000)")" ; [ "$(cat "$T/Developer/p/sub/a.txt")" = hello ] && echo "[2] child read PASS ($(( $(date +%s)-S ))s)"
 sleep 1
 echo "[3] webdav mounts after (expect 0): $(mount | grep -c "Developer/p")"

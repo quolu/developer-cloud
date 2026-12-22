@@ -9,9 +9,10 @@ impl SafetyGuard {
     pub fn new(pins: &[String]) -> Self { Self { pins: pins.iter().cloned().collect() } }
 
     /// Err(reason) = must not evict now. Every refusal clears by itself when the named condition ends.
-    pub fn check(&self, project: &str, dir: &Path) -> Result<(), String> {
+    /// `is_stub` = the gate's own answer for a worktree folder: an evicted one is not "in use".
+    pub fn check(&self, project: &str, dir: &Path, is_stub: &dyn Fn(&Path) -> bool) -> Result<(), String> {
         if self.pins.contains(project) { return Err("pinned in config".into()); }
-        if let Some(w) = external_worktree(dir) { return Err(format!("linked git worktree in use: {}", w.display())); }
+        if let Some(w) = external_worktree(dir, is_stub) { return Err(format!("linked git worktree in use: {}", w.display())); }
         match open_handles(dir) {
             Ok(v) if v.is_empty() => Ok(()),
             Ok(v) => Err(format!("{} process(es) hold files or cwd inside (pid {})", v.len(), v[0])),
@@ -20,13 +21,19 @@ impl SafetyGuard {
     }
 }
 
-/// A repo whose `.git/worktrees/*/gitdir` points to a still-existing `.git` file outside the repo is the base of a live linked worktree.
-pub fn external_worktree(dir: &Path) -> Option<PathBuf> {
+/// A repo whose `.git/worktrees/*/gitdir` points into a still-existing folder outside the repo is the base of a live linked worktree.
+/// Only the worktree folder itself is looked at, never its `.git`: a path inside an evicted stub would ask the gate for a child.
+pub fn external_worktree(dir: &Path, is_stub: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     let canon = fs::canonicalize(dir).ok()?;
     for e in fs::read_dir(dir.join(".git/worktrees")).ok()?.flatten() {
         let Ok(s) = fs::read_to_string(e.path().join("gitdir")) else { continue };
-        let wt = PathBuf::from(s.trim());
-        if wt.exists() && !wt.starts_with(&canon) && !wt.starts_with(dir) { return Some(wt); }
+        // git may write the path relative to `.git/worktrees/<id>`
+        let mut wt = PathBuf::new();
+        for c in e.path().join(s.trim()).components() {
+            match c { std::path::Component::CurDir => {} std::path::Component::ParentDir => { wt.pop(); } c => wt.push(c) }
+        }
+        if wt.file_name().is_some_and(|n| n == ".git") { wt.pop(); }
+        if !wt.starts_with(&canon) && !wt.starts_with(dir) && fs::symlink_metadata(&wt).is_ok() && !is_stub(&wt) { return Some(wt); }
     }
     None
 }

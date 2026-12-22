@@ -4,6 +4,7 @@
 //! No kext, no root, no autofs, no File Provider (so symlinks and .app/.xcresult bundles stay intact after the swap to plain APFS).
 //! The listener serves only this daemon's mounts: every request carries a per-run secret (see `guard`) and may not leave the staged folder.
 pub mod guard;
+pub mod meta;
 #[cfg(target_os = "macos")]
 mod gate;
 #[cfg(target_os = "macos")]

@@ -1,10 +1,11 @@
 //! Linux P1 adapter: rootless FUSE mount over *evicted* project dirs only.
-//! Root getattr never hydrates. The first real lookup/readdir/read calls the bound hydrate fn (Core::hydrate), which stages the
+//! While evicted, getattr/lookup/readdir/readlink are answered from the bound tree fn (Core::tree) and never restore.
+//! The first open or change calls the bound hydrate fn (Core::hydrate), which stages the
 //! verified folder and calls `LinuxGate::remove_stub_and_activate_local`: requests are then served from the staged dir (dirfd, passthrough).
 //! The mount is NOT lazily detached: a lazy detach unhooks the mount from the namespace, so a shell whose cwd is inside it gets ENOENT from getcwd()
 //! (git: "Unable to read current working directory"). Instead a plain `fusermount3 -u` is retried in the background; the mount is busy while the
 //! triggering request or a cwd/open file holds it, and the moment it is free the staged dir is exchanged into place (native fs).
-use devcloud_core::{gate::OsTransparentGate, Error, Result};
+use devcloud_core::{gate::OsTransparentGate, tree::{Entry, IndexedTree, Kind, TreeFn}, Error, Result};
 use fuser::{FileAttr, FileType, Filesystem, MountOption, ReplyAttr, ReplyCreate, ReplyData, ReplyDirectory, ReplyEmpty, ReplyEntry, ReplyOpen, ReplyWrite, Request, TimeOrNow};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ struct Mount {
 pub struct LinuxGate {
     mounts: Mutex<HashMap<PathBuf, Arc<Mount>>>,
     hydrate: Arc<OnceLock<HydrateFn>>,
+    tree: Arc<OnceLock<TreeFn>>,
     /// restored projects whose mount is still held (dir -> staged dir that holds the data and is served through the mount) until a plain unmount succeeds
     pending: Arc<Mutex<HashMap<PathBuf, PathBuf>>>,
     /// process names (comm) that get EAGAIN instead of triggering a restore
@@ -41,9 +43,9 @@ impl LinuxGate {
     pub fn new(root: &Path, ignore_comms: Vec<String>) -> Arc<Self> {
         let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         for mp in stale_mounts(&std::fs::read_to_string("/proc/mounts").unwrap_or_default(), &root) { detach(&mp); }
-        Arc::new(Self { mounts: Mutex::new(HashMap::new()), pending: Default::default(), hydrate: Arc::new(OnceLock::new()), ignore_comms })
+        Arc::new(Self { mounts: Mutex::new(HashMap::new()), pending: Default::default(), hydrate: Arc::new(OnceLock::new()), tree: Arc::new(OnceLock::new()), ignore_comms })
     }
-    pub fn bind(&self, f: HydrateFn) { let _ = self.hydrate.set(f); }
+    pub fn bind(&self, f: HydrateFn, t: TreeFn) { let _ = self.hydrate.set(f); let _ = self.tree.set(t); }
 }
 
 /// Mount points of `devcloud` FUSE mounts under `root` in /proc/mounts text ("src mp fstype ..."; spaces etc. are octal-escaped).
@@ -66,7 +68,7 @@ impl OsTransparentGate for LinuxGate {
         if self.is_stub(dir) { return Ok(()); }
         let m = Arc::new(Mount::default());
         self.mounts.lock().unwrap().insert(dir.to_path_buf(), m.clone());
-        let fs = Gate { project: dir.file_name().unwrap().to_string_lossy().into_owned(), mount: m, hydrate: self.hydrate.clone(), inodes: Mutex::new(Inodes { v: vec![PathBuf::new()], m: HashMap::from([(PathBuf::new(), 1)]) }), files: Default::default(), next_fh: AtomicU64::new(1), ignore: self.ignore_comms.clone(), root_attr_from: dir.parent().unwrap().to_path_buf() };
+        let fs = Gate { project: dir.file_name().unwrap().to_string_lossy().into_owned(), mount: m, hydrate: self.hydrate.clone(), tree: self.tree.clone(), inodes: Mutex::new(Inodes { v: vec![PathBuf::new()], m: HashMap::from([(PathBuf::new(), 1)]) }), files: Default::default(), next_fh: AtomicU64::new(1), ignore: self.ignore_comms.clone(), root_attr_from: dir.parent().unwrap().to_path_buf() };
         let d = dir.to_path_buf();
         // mount2 blocks for the life of the mount; it returns after the lazy detach once handles drain.
         std::thread::spawn(move || { if let Err(e) = fuser::mount2(fs, &d, &[MountOption::FSName("devcloud".into()), MountOption::DefaultPermissions]) { trace(format!("mount2 {}: {e}", d.display())); } });
@@ -148,12 +150,44 @@ mod tests {
         let t = "devcloud /home/k/Dev/A\\040b fuse rw 0 0\ndevcloud /elsewhere/X fuse rw 0 0\nother /home/k/Dev/Y fuse rw 0 0\ndevcloud /home/k/Dev/Z ext4 rw 0 0\ndevcloud /home/k/Dev/K fuse.devcloud rw 0 0\n";
         assert_eq!(stale_mounts(t, Path::new("/home/k/Dev")), vec![PathBuf::from("/home/k/Dev/A b"), PathBuf::from("/home/k/Dev/K")]);
     }
+
+    /// DefaultPermissions: a Windows-mirrored archive (mode 0) must still be listable, and belongs to the mounting user.
+    #[test]
+    fn stub_attrs_have_usable_modes_and_owner() {
+        let e = |kind, mode| Entry { rel_path: "x".into(), kind, size: 7, mtime: 5, mode, target: None };
+        for (kind, mode, perm) in [(Kind::Dir, 0, 0o755), (Kind::File, 0, 0o644), (Kind::Symlink, 0, 0o777), (Kind::File, 0o600, 0o600)] {
+            let a = stub_attr(3, &e(kind, mode), 1000, 1001);
+            assert_eq!((a.perm, a.uid, a.gid, a.size), (perm, 1000, 1001, 7));
+        }
+    }
+
+    /// The request "pid" is a thread id: every thread of the daemon is itself, not only the main one.
+    #[test]
+    fn every_own_thread_is_self() {
+        assert!(is_self(std::process::id()));
+        let tid = std::thread::spawn(|| is_self(unsafe { libc::syscall(libc::SYS_gettid) } as u32)).join().unwrap();
+        assert!(tid);
+        assert!(!is_self(1));
+    }
+}
+
+/// Is the calling thread one of this process? Its own reads must never restore a stub.
+fn is_self(tid: u32) -> bool { Path::new("/proc/self/task").join(tid.to_string()).exists() }
+
+/// Attributes of a stub child from the manifest. `mode` 0 = the archive has none (Windows).
+fn stub_attr(ino: u64, e: &Entry, uid: u32, gid: u32) -> FileAttr {
+    let (kind, fallback) = match e.kind { Kind::Dir => (FileType::Directory, 0o755), Kind::File => (FileType::RegularFile, 0o644), Kind::Symlink => (FileType::Symlink, 0o777) };
+    let t = UNIX_EPOCH + Duration::from_secs(e.mtime);
+    let perm = if e.mode == 0 { fallback } else { (e.mode & 0o7777) as u16 };
+    let size = if e.kind == Kind::Symlink { e.target.as_ref().map_or(e.size, |t| t.len() as u64) } else { e.size };
+    FileAttr { ino, size, blocks: size.div_ceil(512), atime: t, mtime: t, ctime: t, crtime: t, kind, perm, nlink: if e.kind == Kind::Dir { 2 } else { 1 }, uid, gid, rdev: 0, blksize: 4096, flags: 0 }
 }
 
 struct Gate {
     project: String,
     mount: Arc<Mount>,
     hydrate: Arc<OnceLock<HydrateFn>>,
+    tree: Arc<OnceLock<TreeFn>>,
     inodes: Mutex<Inodes>,
     /// open file handles (fh -> file), opened once in open()/create() and closed in release()
     files: Mutex<HashMap<u64, Arc<std::fs::File>>>,
@@ -174,11 +208,6 @@ fn attr(ino: u64, m: &std::fs::Metadata) -> FileAttr {
     FileAttr { ino, size: m.size(), blocks: m.blocks(), atime: t(m.atime()), mtime: t(m.mtime()), ctime: t(m.ctime()), crtime: t(m.ctime()), kind, perm: (m.mode() & 0o7777) as u16, nlink: m.nlink() as u32, uid: m.uid(), gid: m.gid(), rdev: 0, blksize: 4096, flags: 0 }
 }
 
-fn is_volume_probe(n: &OsStr) -> bool {
-    let n = n.to_string_lossy();
-    n == ".Trash" || n.starts_with(".Trash-") || matches!(n.as_ref(), ".hidden" | ".xdg-volume-info" | "autorun.inf" | ".directory" | "BDMV" | "VIDEO_TS" | "DCIM")
-}
-
 impl Gate {
     /// Names a process goes by: comm (truncated to 15 chars and renamed per thread by GLib pools), exe basename, argv[0] basename.
     fn who(pid: u32) -> Vec<String> {
@@ -190,9 +219,19 @@ impl Gate {
         vec![comm, exe, argv0]
     }
     fn hydrated(&self) -> bool { self.mount.dirfd.lock().unwrap().is_some() }
-    /// Block until the project is local. Scanner processes get EAGAIN instead of triggering a restore.
+    /// The manifest of the evicted project. Unavailable (share away, no manifest yet) fails the query: it never restores instead.
+    fn stub_tree(&self) -> std::result::Result<Arc<IndexedTree>, i32> {
+        let f = self.tree.get().ok_or(libc::EIO)?;
+        f(&self.project).map_err(|e| { trace(format!("tree {}: {e}", self.project)); libc::EHOSTUNREACH })
+    }
+    fn stub_attr(&self, ino: u64, e: &Entry) -> std::result::Result<FileAttr, i32> {
+        let m = std::fs::metadata(&self.root_attr_from).map_err(|_| libc::EIO)?;
+        Ok(stub_attr(ino, e, m.uid(), m.gid()))
+    }
+    /// Block until the project is local. Scanner processes and this daemon itself get EAGAIN instead of triggering a restore.
     fn ensure(&self, req: &Request) -> std::result::Result<(), i32> {
         if self.hydrated() { return Ok(()); }
+        if is_self(req.pid()) { return Err(libc::EAGAIN); }
         let _g = self.mount.once.lock().unwrap();
         if self.hydrated() { return Ok(()); }
         let w = Self::who(req.pid());
@@ -234,28 +273,45 @@ impl Gate {
 }
 
 impl Filesystem for Gate {
-    fn getattr(&mut self, req: &Request, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
+    fn getattr(&mut self, _req: &Request, ino: u64, _fh: Option<u64>, reply: ReplyAttr) {
         let rel = self.rel(ino).unwrap_or_default();
         if rel.as_os_str().is_empty() && !self.hydrated() {
             // Stub root: answer without hydrating so parent listings and stat storms stay free.
             return match std::fs::metadata(&self.root_attr_from) { Ok(m) => { let mut a = attr(1, &m); a.kind = FileType::Directory; reply.attr(&TTL, &a) } Err(_) => reply.error(libc::EIO) };
         }
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if !self.hydrated() {
+            let a = self.stub_tree().and_then(|t| t.get(&rel.to_string_lossy()).ok_or(libc::ENOENT).and_then(|e| self.stub_attr(ino, e)));
+            return match a { Ok(a) => reply.attr(&TTL, &a), Err(e) => reply.error(e) };
+        }
         match self.real(&rel).map(std::fs::symlink_metadata) { Some(Ok(m)) => reply.attr(&TTL, &attr(ino, &m)), _ => reply.error(libc::ENOENT) }
     }
-    fn lookup(&mut self, req: &Request, parent: u64, name: &OsStr, reply: ReplyEntry) {
-        // Desktop volume probes (GIO trash worker, autorun, ...) hit every mount root; they must not restore a project.
-        if parent == 1 && !self.hydrated() && is_volume_probe(name) { return reply.error(libc::ENOENT); }
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+    fn lookup(&mut self, _req: &Request, parent: u64, name: &OsStr, reply: ReplyEntry) {
         let rel = self.rel(parent).unwrap_or_default().join(name);
+        if !self.hydrated() {
+            let a = self.stub_tree().and_then(|t| {
+                let e = rel.to_str().and_then(|r| t.get(r)).ok_or(libc::ENOENT)?;
+                self.stub_attr(self.ino_of(rel.clone()), e)
+            });
+            return match a { Ok(a) => reply.entry(&TTL, &a, 0), Err(e) => reply.error(e) };
+        }
         match self.real(&rel).map(std::fs::symlink_metadata) {
             Some(Ok(m)) => { let ino = self.ino_of(rel); reply.entry(&TTL, &attr(ino, &m), 0) }
             _ => reply.error(libc::ENOENT),
         }
     }
-    fn readdir(&mut self, req: &Request, ino: u64, _fh: u64, off: i64, mut reply: ReplyDirectory) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+    fn readdir(&mut self, _req: &Request, ino: u64, _fh: u64, off: i64, mut reply: ReplyDirectory) {
         let rel = self.rel(ino).unwrap_or_default();
+        if !self.hydrated() {
+            let t = match self.stub_tree() { Ok(t) => t, Err(e) => return reply.error(e) };
+            let dir = rel.to_string_lossy();
+            if t.get(&dir).map(|e| e.kind) != Some(Kind::Dir) { return reply.error(libc::ENOENT); }
+            for (i, name) in t.children(&dir).iter().enumerate().skip(off as usize) {
+                let child = rel.join(name);
+                let kind = match t.get(&child.to_string_lossy()).map(|e| e.kind) { Some(Kind::Dir) => FileType::Directory, Some(Kind::Symlink) => FileType::Symlink, _ => FileType::RegularFile };
+                if reply.add(self.ino_of(child), i as i64 + 1, kind, name) { break; }
+            }
+            return reply.ok();
+        }
         let Some(Ok(rd)) = self.real(&rel).map(std::fs::read_dir) else { return reply.error(libc::ENOENT) };
         for (i, e) in rd.flatten().enumerate().skip(off as usize) {
             let kind = match e.file_type() { Ok(t) if t.is_dir() => FileType::Directory, Ok(t) if t.is_symlink() => FileType::Symlink, _ => FileType::RegularFile };
@@ -265,6 +321,10 @@ impl Filesystem for Gate {
         reply.ok();
     }
     fn readlink(&mut self, _req: &Request, ino: u64, reply: ReplyData) {
+        if !self.hydrated() {
+            let rel = self.rel(ino).unwrap_or_default();
+            return match self.stub_tree().and_then(|t| t.get(&rel.to_string_lossy()).and_then(|e| e.target.clone()).ok_or(libc::ENOENT)) { Ok(t) => reply.data(t.as_bytes()), Err(e) => reply.error(e) };
+        }
         match self.rel(ino).and_then(|r| self.real(&r)).map(std::fs::read_link) { Some(Ok(t)) => reply.data(t.as_os_str().as_bytes()), _ => reply.error(libc::EIO) }
     }
     fn open(&mut self, req: &Request, ino: u64, flags: i32, reply: ReplyOpen) {
