@@ -41,6 +41,13 @@ pub fn sub_of(os: Os, host: &str, share: &str, user: &str, mount_point: &str, ru
     s.strip_prefix(&base).map(|r| r.trim_matches(['/', '\\']).replace('\\', "/")).unwrap_or_default()
 }
 
+/// `picked` as a sub folder of the share root `root` ("" = the root itself); None = outside it.
+pub fn inside(root: &std::path::Path, picked: &std::path::Path) -> Option<String> {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let rest = real(picked).strip_prefix(real(root)).ok()?.to_path_buf();
+    rest.components().map(|c| match c { std::path::Component::Normal(s) => s.to_str().map(String::from), _ => None }).collect::<Option<Vec<_>>>().map(|v| v.join("/"))
+}
+
 /// $XDG_RUNTIME_DIR, else /run/user/<uid>.
 pub fn runtime_dir() -> String {
     if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").filter(|d| !d.is_empty()) { return d.to_string_lossy().into_owned(); }
@@ -69,6 +76,14 @@ mod tests {
         assert_eq!(remote_root(Os::Windows, "nas", "/backup/dev/old/", "kim", "", "").display().to_string(), "\\\\nas\\backup\\dev\\old");
         assert_eq!(share_url("kim", "nas", "backup"), "smb://kim@nas/backup");
         assert_eq!(split_share("\\backup\\a/b"), ("backup".into(), "a/b".into()));
+    }
+
+    #[test]
+    fn a_picked_folder_outside_the_share_is_refused() {
+        let root = Path::new("/nowhere/share");
+        assert_eq!(inside(root, root).as_deref(), Some(""));
+        assert_eq!(inside(root, Path::new("/nowhere/share/a/b")).as_deref(), Some("a/b"));
+        for out in ["/nowhere/share2", "/nowhere", "/elsewhere/a", "/nowhere/share/../x"] { assert_eq!(inside(root, Path::new(out)), None, "{out}"); }
     }
 
     #[test]

@@ -2,6 +2,9 @@
 use crate::{config::MountConfig, Error, Result};
 use std::process::Command;
 
+mod browse;
+pub use browse::{list_shares, mount_share_for_browse, BrowseMount};
+
 type PasswordFn = Box<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 static PASSWORDS: std::sync::OnceLock<PasswordFn> = std::sync::OnceLock::new();
 
@@ -46,35 +49,47 @@ pub fn ensure_remote(m: &MountConfig, remote_root: &std::path::Path) -> Result<(
 fn gio_answer(prompt: &str, user: &str, pw: &str) -> Option<String> {
     let p = prompt.trim_start();
     if !p.trim_end().ends_with(':') { return None; }
-    if p.starts_with("User") { Some(user.into()) } else if p.starts_with("Domain") { Some(String::new()) } else if p.starts_with("Password") { Some(pw.into()) } else { None }
+    if p.starts_with("User") { Some(user.into()) } else if p.starts_with("Domain") { Some(String::new()) } else if p.starts_with("Password") && !pw.is_empty() { Some(pw.into()) } else { None }
 }
 
-/// Runs `gio mount` and answers its prompts one by one as they appear (English, so they are recognisable). The password goes through stdin only, never argv.
-/// An unknown prompt gets EOF, so gio fails at once instead of waiting for ever.
+/// Runs `gio mount` (`c`) and answers its prompts one by one as they appear (English, so they are recognisable). The password goes through stdin only, never argv,
+/// and never into the error. An unknown prompt (or a password prompt without a password) gets EOF; the whole run is bounded and the child killed.
 #[cfg(target_os = "linux")]
-fn answer_gio(share_url: &str, user: &str, pw: &str) -> Result<()> {
-    use std::io::{Read, Write};
-    let mut c = Command::new("gio").arg("mount").arg(share_url).env("LC_ALL", "C").env("LANGUAGE", "C")
-        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn()?;
-    let (mut stdin, mut out, mut err) = (c.stdin.take(), c.stdout.take().unwrap(), c.stderr.take().unwrap());
-    let errs = std::thread::spawn(move || { let mut s = String::new(); let _ = err.read_to_string(&mut s); s });
-    let (mut buf, mut chunk) = (String::new(), [0u8; 512]);
+fn answer_gio(mut c: Command, user: &str, pw: &str, limit: std::time::Duration) -> Result<()> {
+    use std::{io::Write, process::Stdio, sync::mpsc::{self, RecvTimeoutError}, time::Instant};
+    let mut ch = c.env("LC_ALL", "C").env("LANGUAGE", "C").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let (tx, rx) = mpsc::channel();
+    read_chunks(ch.stdout.take().unwrap(), true, tx.clone());
+    read_chunks(ch.stderr.take().unwrap(), false, tx);
+    let mut stdin = ch.stdin.take();
+    let (start, mut buf, mut err) = (Instant::now(), String::new(), String::new());
     loop {
-        let n = out.read(&mut chunk)?;
-        if n == 0 { break; }
-        buf.push_str(&String::from_utf8_lossy(&chunk[..n]));
-        let tail = buf.rsplit('\n').next().unwrap_or("").to_string(); // a prompt has no newline after it
-        if tail.trim().is_empty() || !tail.trim_end().ends_with(':') { continue; }
-        match (gio_answer(&tail, user, pw), stdin.as_mut()) {
-            (Some(a), Some(i)) => { let _ = writeln!(i, "{a}"); let _ = i.flush(); buf.clear(); }
-            _ => { stdin = None; buf.clear(); } // unknown prompt: EOF
+        match limit.checked_sub(start.elapsed()).map(|left| rx.recv_timeout(left)) {
+            Some(Ok((true, b))) => {
+                buf.push_str(&String::from_utf8_lossy(&b));
+                let tail = buf.rsplit('\n').next().unwrap_or("").to_string(); // a prompt has no newline after it
+                if tail.trim().is_empty() || !tail.trim_end().ends_with(':') { continue; }
+                match (gio_answer(&tail, user, pw), stdin.as_mut()) {
+                    (Some(a), Some(i)) => { let _ = writeln!(i, "{a}"); let _ = i.flush(); }
+                    _ => stdin = None, // unknown prompt: EOF
+                }
+                buf.clear();
+            }
+            Some(Ok((false, b))) => err.push_str(&String::from_utf8_lossy(&b)),
+            Some(Err(RecvTimeoutError::Disconnected)) => break,
+            Some(Err(RecvTimeoutError::Timeout)) | None => {
+                let _ = ch.kill();
+                let _ = ch.wait();
+                return Err(Error::RemoteUnreachable("the server did not answer in time".into()));
+            }
         }
     }
     drop(stdin);
-    let st = c.wait()?;
-    let e = errs.join().unwrap_or_default();
-    if st.success() { Ok(()) } else { Err(Error::RemoteUnreachable(e.trim().to_string())) }
+    if ch.wait()?.success() || err.contains("Location is already mounted") { Ok(()) } else { Err(Error::RemoteUnreachable(scrub(err.trim(), pw))) }
 }
+
+#[cfg(target_os = "linux")]
+fn scrub(text: &str, secret: &str) -> String { if secret.is_empty() { text.to_string() } else { text.replace(secret, "") } }
 
 pub fn ensure(m: &MountConfig) -> Result<()> {
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
@@ -88,7 +103,9 @@ pub fn ensure(m: &MountConfig) -> Result<()> {
         let pw = smb_user_host(&m.share_url).and_then(|(u, h)| PASSWORDS.get().and_then(|f| f(&h, &u)));
         let Some(pw) = pw else { return run(Command::new("gio").arg("mount").arg(&m.share_url)) };
         let user = smb_user_host(&m.share_url).map(|x| x.0).unwrap_or_default();
-        return answer_gio(&m.share_url, &user, &pw);
+        let mut c = Command::new("gio");
+        c.arg("mount").arg(&m.share_url);
+        return answer_gio(c, &user, &pw, BROWSE_LIMIT);
     }
     #[cfg(target_os = "macos")]
     {
@@ -120,14 +137,21 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
         Some(f) => f(host, user).map(String::into_bytes),
         None => keychain_tool_password(user, host),
     };
+    mount_smbfs_at(&unc.replace(' ', "%20"), mp, "nobrowse", pw, PROMPT_WAIT)
+}
+
+#[cfg(target_os = "macos")]
+fn mount_smbfs_at(unc: &str, mp: &std::path::Path, opts: &str, pw: Option<Vec<u8>>, wait: std::time::Duration) -> Result<()> {
     let Some(pw) = pw else {
         // no stored password: still try (guest / Kerberos / password-less share), the server's own answer decides; -N = never prompt
-        let o = Command::new("mount_smbfs").args(["-N", "-o", "nobrowse"]).arg(&unc).arg(mp).output()?;
-        return if o.status.success() && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&String::from_utf8_lossy(&o.stderr), false, "")) };
+        let mut c = Command::new("mount_smbfs");
+        c.args(["-N", "-o", opts]).arg(unc).arg(mp);
+        let r = run_with_password(c, b"", wait, wait)?;
+        return if r.ok && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&r.output, false, "")) };
     };
     let mut c = Command::new("script");
-    c.args(["-q", "/dev/null", "mount_smbfs", "-o", "nobrowse"]).arg(&unc).arg(mp);
-    let r = run_with_password(c, &pw, PROMPT_WAIT, RUN_LIMIT)?;
+    c.args(["-q", "/dev/null", "mount_smbfs", "-o", opts]).arg(unc).arg(mp);
+    let r = run_with_password(c, &pw, wait, if wait < PROMPT_WAIT { wait } else { RUN_LIMIT })?;
     if r.ok && mp.read_dir().is_ok() { Ok(()) } else { Err(smb_failure(&r.output, r.early, &String::from_utf8_lossy(&pw))) }
 }
 
@@ -136,9 +160,11 @@ fn mount_smbfs(url: &str, mp: &std::path::Path) -> Result<()> {
 const PROMPT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+#[cfg(target_os = "linux")]
+const BROWSE_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub struct Run { pub ok: bool, pub output: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ pub early: bool }
+pub struct Run { pub ok: bool, pub output: String, /** stdout alone */ pub stdout: String, /** it ended without taking the password (exited before its prompt, or the pipe was already closed) */ pub early: bool }
 
 fn read_chunks<R: std::io::Read + Send + 'static>(mut r: R, out: bool, tx: std::sync::mpsc::Sender<(bool, Vec<u8>)>) {
     std::thread::spawn(move || { let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 || tx.send((out, b[..n].to_vec())).is_err() { break; } } });
@@ -175,7 +201,7 @@ fn run_with_password(mut c: Command, pw: &[u8], prompt_wait: std::time::Duration
         return Err(Error::RemoteUnreachable("the server did not answer in time".into()));
     }
     let st = ch.wait()?;
-    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !sent || gone })
+    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !sent || gone, stdout: std::mem::take(&mut text[0]) })
 }
 
 /// Like `run_with_password` for a tool that asks for a user name and a password on its tty (macOS `mount_webdav -i`). Each answer is written only when the tool's
@@ -212,7 +238,7 @@ pub fn run_with_credentials(mut c: Command, user: &[u8], pw: &[u8], prompt_wait:
         return Err(Error::RemoteUnreachable("the server did not answer in time".into()));
     }
     let st = ch.wait()?;
-    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !pw_sent || gone })
+    Ok(Run { ok: st.success(), output: format!("{}{}", text[0], text[1]), early: !pw_sent || gone, stdout: std::mem::take(&mut text[0]) })
 }
 
 /// Why a mount_smbfs run failed. While the app's Local Network permission is pending or denied macOS answers LAN sockets with "No route to host" / "Operation not permitted" and the child
@@ -232,6 +258,17 @@ mod tests {
     #[cfg(unix)]
     fn sh(script: &str) -> Command { let mut c = Command::new("sh"); c.args(["-c", script]); c }
     const SEC: std::time::Duration = std::time::Duration::from_secs(1);
+
+    /// DC21-03: gio's run is bounded and its error never carries the password.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gio_run_is_bounded_and_scrubbed() {
+        let e = answer_gio(sh("printf 'Password: '; IFS= read -r p; echo \"bad $p\" >&2; exit 1"), "kim", "s3cr3t", SEC * 10).err().unwrap();
+        assert_eq!(e.detail(), "bad ");
+        let e = answer_gio(sh("exec sleep 30"), "kim", "x", SEC).err().unwrap();
+        assert_eq!(e.detail(), "the server did not answer in time");
+        assert!(answer_gio(sh("echo 'gio: smb://nas/: Location is already mounted' >&2; exit 2"), "", "", SEC * 10).is_ok());
+    }
 
     /// z10: the password goes in after the prompt, however late it comes (here after 2 s).
     #[cfg(unix)]

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0
+- The network share is labelled SMB, and its fields are asked in order: server, user name, password, share and folder (macOS: then the mount folder).
+- New: "Get share list" lists the server's shared folders, and "Browse folder…" picks a folder inside the share with the system's folder dialog. Typing still works. Browsing never saves the password.
+
 ## 2.0.1
 - macOS: startup no longer fails with more than about 20 evicted projects. The stub server now answers one request per connection (`Connection: close`), so idle mounts no longer use up its 64 connection slots.
 

@@ -1,6 +1,7 @@
 //! The whole UI as plain egui code over a `Backend`, so it renders the same in the window, in tests and in screenshots.
 use crate::i18n::{self, t, tf};
 use crate::share::{self, Os};
+use devcloud_core::mount::BrowseMount;
 use crate::theme;
 use devcloud_core::config::Config;
 use devcloud_core::control::Request;
@@ -9,7 +10,12 @@ use devcloud_core::events::{Event, LogEntry};
 use std::path::{Path, PathBuf};
 
 /// Result of an async backend job; `label` says which job (probe, setup, save, evict:<project>, ...).
-pub struct Notice { pub label: String, pub ok: bool, pub code: Option<String>, pub message: String }
+pub struct Notice { pub label: String, pub ok: bool, pub code: Option<String>, pub message: String, /** only for the SMB share jobs */ pub share: Option<ShareReply> }
+
+/// (server, user, typed password) a share job was asked for: an answer for anything else is stale.
+pub type ShareQuery = (String, String, String);
+pub struct ShareReply { pub query: ShareQuery, pub got: ShareGot }
+pub enum ShareGot { List(Vec<String>), Root(BrowseMount), Failed }
 
 pub trait Backend {
     /// true once a config.toml exists and the engine runs (or is starting); false = show the setup wizard.
@@ -25,6 +31,10 @@ pub trait Backend {
     /// Wizard finish: save config.toml, store the SMB password in the OS secret store, start the engine.
     fn finish_setup(&self, cfg: Config, smb_password: Option<String>);
     fn take_notices(&self) -> Vec<Notice>;
+    /// SMB share list, on a worker thread.
+    fn list_shares(&self, query: ShareQuery);
+    /// Makes the share readable for the folder picker, on a worker thread.
+    fn browse_share(&self, query: ShareQuery, share: String, mount_point: String);
     fn pick_folder(&self, initial: Option<&Path>) -> Option<PathBuf>;
     fn open_folder(&self, path: &Path);
     fn autostart_enabled(&self) -> bool;
@@ -43,6 +53,17 @@ pub trait Backend {
 enum Tab { Dashboard, Settings, Logs }
 #[derive(Clone, Copy, PartialEq)]
 enum Sort { Name, State, Recent }
+/// The share list / folder browse under the SMB fields (the wizard's or Settings').
+#[derive(Default)]
+struct Shares {
+    /// What the list and status belong to; editing server, user or password drops them.
+    key: ShareQuery,
+    list: Option<Vec<String>>,
+    status: Option<Msg>,
+    /// The running job: (asked from the wizard, share field when asked).
+    pending: Option<(bool, String)>,
+}
+
 #[derive(Default)]
 struct Wizard {
     step: usize,
@@ -69,6 +90,7 @@ pub struct UiState {
     filter: String,
     wiz: Wizard,
     draft: Option<SettingsDraft>,
+    shares: Shares,
     banner: Option<(bool, Msg)>,
     root_switch: Option<(usize, Config)>,
     restart_needed: bool,
@@ -119,11 +141,12 @@ impl UiState {
     pub fn wants_all_scripts(&self, configured: bool) -> bool {
         // the picker (every wizard step, Settings) lists languages in their own scripts; logs and error text can carry OS text in any script
         let os_text = self.banner.is_some() || self.wiz.error.is_some() || matches!(self.wiz.probe, Some(Err(_))) || matches!(self.probe_result, Some(Err(_)));
-        !configured || self.tab != Tab::Dashboard || os_text
+        // share names and tool errors are in whatever script the server uses
+        !configured || self.tab != Tab::Dashboard || os_text || self.shares.list.is_some() || self.shares.status.is_some()
     }
 
     pub fn new() -> Self {
-        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: true, refocus: None, probe_fresh: false, was_configured: None, pick_note_until: 0.0, grid_cache: None, log_cache: None }
+        Self { tab: Tab::Dashboard, sort: Sort::Name, filter: String::new(), wiz: Wizard { idle_hours: 24, zstd: 3, autostart: true, ..Default::default() }, draft: None, shares: Shares::default(), banner: None, root_switch: None, restart_needed: false, busy: Default::default(), probe_result: None, copied_until: 0.0, foot_h: 76.0, focus_seen: FocusSeen::default(), focus_pending: true, refocus: None, probe_fresh: false, was_configured: None, pick_note_until: 0.0, grid_cache: None, log_cache: None }
     }
 }
 
@@ -263,7 +286,8 @@ pub fn draw(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
     pick_note(ui, st);
 }
 
-fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
+fn absorb(st: &mut UiState, be: &dyn Backend, mut n: Notice) {
+    if let Some(r) = n.share.take() { return share_reply(st, be, r, &n); }
     st.busy.remove(&n.label);
     // a failed engine start is already on the Dashboard card and in the tray: the same sentence in a banner would show it twice (RC11 N4)
     if !n.ok && n.label != "setup" && be.startup_error().is_some_and(|(c, d)| n.code.as_deref() == Some(c.as_str()) && d == n.message) { return; }
@@ -280,6 +304,59 @@ fn absorb(st: &mut UiState, be: &dyn Backend, n: Notice) {
         _ => { if !n.ok { st.banner = Some((false, Msg::coded(&n))); } }
     }
     let _ = be;
+}
+
+fn share_reply(st: &mut UiState, be: &dyn Backend, r: ShareReply, n: &Notice) {
+    // a stale answer is dropped, and with it any mount made for it
+    if r.query != st.shares.key { return; }
+    let Some((wiz, asked)) = st.shares.pending.take() else { return };
+    match r.got {
+        ShareGot::Failed => st.shares.status = Some(Msg::coded(n)),
+        ShareGot::List(v) => { st.shares.status = v.is_empty().then_some(Msg::Key("common.share_none")); st.shares.list = Some(v); }
+        ShareGot::Root(m) => {
+            st.shares.status = None;
+            // the screen that asked must still be there, with the same share typed
+            let target = if wiz { (!be.configured()).then_some(&mut st.wiz.smb_share) } else { (st.tab == Tab::Settings).then(|| st.draft.as_mut()).flatten().map(|d| &mut d.smb_share) };
+            let Some(target) = target.filter(|t| t.trim() == asked) else { return };
+            let Some(picked) = be.pick_folder(Some(&m.root)) else { return };
+            match share::inside(&m.root, &picked) {
+                Some(sub) => { let (name, _) = share::split_share(&asked); *target = if sub.is_empty() { name } else { format!("{name}/{sub}") }; st.wiz.probe = None; }
+                None => st.shares.status = Some(Msg::Key("common.share_outside")),
+            }
+        }
+    }
+}
+
+/// Under the "Share and folder" field: fetch the server's share list, pick from it, or browse to a folder inside the share.
+#[allow(clippy::too_many_arguments)]
+fn share_rows(ui: &mut egui::Ui, sh: &mut Shares, be: &dyn Backend, wiz: bool, server: &str, user: &str, pass: &str, share: &mut String, mount_point: &str) {
+    let key: ShareQuery = (server.trim().into(), user.trim().into(), pass.into());
+    if sh.key != key { *sh = Shares { key, ..Default::default() }; }
+    let p = if wiz { "wiz" } else { "set" };
+    ui.horizontal_wrapped(|ui| {
+        // like Test connection: stays enabled while a job runs (keeps the focus), a click then does nothing
+        if fixed(ui, (p, "share-fetch"), |ui| theme::plain(ui, &t("common.share_fetch"), !sh.key.0.is_empty())).clicked() && sh.pending.is_none() {
+            (sh.list, sh.status, sh.pending) = (None, None, Some((wiz, share.trim().into())));
+            be.list_shares(sh.key.clone());
+        }
+        if fixed(ui, (p, "share-browse"), |ui| theme::plain(ui, &t("common.share_browse"), !sh.key.0.is_empty() && !share.trim().is_empty())).clicked() && sh.pending.is_none() {
+            (sh.status, sh.pending) = (None, Some((wiz, share.trim().into())));
+            be.browse_share(sh.key.clone(), share::split_share(share).0, mount_point.to_string());
+        }
+        if sh.pending.is_some() { fixed(ui, (p, "share-spin"), |ui| theme::spinner(ui)); }
+    });
+    if let Some(list) = sh.list.as_ref().filter(|l| !l.is_empty()) {
+        let l = ui.label(theme::secondary(t("common.share_list")));
+        let current = share::split_share(share).0;
+        let r = fixed(ui, (p, "share-list"), |ui| egui::ComboBox::from_id_salt("share-list").selected_text(current.as_str()).show_ui(ui, |ui| {
+            for name in list { if ui.selectable_label(*name == current, name).clicked() { *share = name.clone(); } }
+        }));
+        r.response.labelled_by(l.id);
+    }
+    let status = if sh.pending.is_some() { Some((t("common.share_loading").to_string(), theme::TEXT2)) } else { sh.status.as_ref().map(|m| (m.text(), theme::RED)) };
+    if let Some((text, col)) = status {
+        fixed(ui, (p, "share-status"), |ui| { let go = live_gate(ui.ctx(), "share-status"); let r = ui.colored_label(col, if go { text } else { String::new() }); if go { announce(r); } });
+    }
 }
 
 // ---------------------------------------------------------------- wizard
@@ -323,7 +400,7 @@ fn offer_set_value(ui: &egui::Ui, id: egui::Id) {
 }
 
 /// Everything that names the archive destination; a probe result is stale once any of it changes.
-fn wizard_dest(w: &Wizard) -> (bool, String, String, String, String, String) { (w.dest_smb, w.remote.clone(), w.smb_server.clone(), w.smb_share.clone(), w.smb_user.clone(), w.mount_point.clone()) }
+fn wizard_dest(w: &Wizard) -> (bool, String, String, String, String, String, String) { (w.dest_smb, w.remote.clone(), w.smb_server.clone(), w.smb_share.clone(), w.smb_user.clone(), w.smb_pass.clone(), w.mount_point.clone()) }
 
 fn wizard_dest_filled(w: &Wizard) -> bool {
     if w.dest_smb { !w.smb_server.trim().is_empty() && !w.smb_share.trim().is_empty() && !w.smb_user.trim().is_empty() && (Os::current() != Os::Mac || !w.mount_point.trim().is_empty()) } else { !w.remote.trim().is_empty() }
@@ -543,9 +620,11 @@ fn wizard(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                 if st.focus_pending && !wizard_ready(st) && ui.memory(|m| m.focused()).is_none() { (if st.wiz.dest_smb { &r_smb } else { &r_folder }).request_focus(); st.focus_pending = false; }
                 if !st.wiz.dest_smb { folder_row(ui, be, "wiz-remote", &t("common.archive_folder"), &mut st.wiz.remote); } else {
                     field(ui, "wiz-server", t("common.server"), &mut st.wiz.smb_server, false);
-                    field(ui, "wiz-share", t("common.share"), &mut st.wiz.smb_share, false);
                     field(ui, "wiz-user", t("common.user"), &mut st.wiz.smb_user, false);
                     field(ui, "wiz-pass", t("common.password"), &mut st.wiz.smb_pass, true);
+                    field(ui, "wiz-share", t("common.share"), &mut st.wiz.smb_share, false);
+                    let w = &mut st.wiz;
+                    share_rows(ui, &mut st.shares, be, true, &w.smb_server, &w.smb_user, &w.smb_pass, &mut w.smb_share, &w.mount_point);
                     #[cfg(target_os = "macos")]
                     { if st.wiz.mount_point.is_empty() { st.wiz.mount_point = share::default_mount_point(); } folder_row(ui, be, "wiz-mount", &t("wizard.mount_folder"), &mut st.wiz.mount_point); }
                     ui.label(theme::secondary(t("wizard.password_note")));
@@ -767,11 +846,8 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
             ui.label(theme::title(t("settings.share")));
             if d.cfg.mount.is_none() && d.smb_server.is_empty() { ui.label(theme::secondary(t("settings.share_unused"))); }
             field(ui, "set-server", t("common.server"), &mut d.smb_server, false);
-            field(ui, "set-share", t("common.share"), &mut d.smb_share, false);
             field(ui, "set-user", t("common.user"), &mut d.smb_user, false);
             field(ui, "set-pass", t("settings.new_password"), &mut d.smb_pass, true);
-            #[cfg(target_os = "macos")]
-            folder_row(ui, be, "set-mount", &t("wizard.mount_folder"), &mut d.smb_mount);
             if !d.smb_server.trim().is_empty() && !d.smb_user.trim().is_empty() {
                 let key = (d.smb_server.trim().to_string(), d.smb_user.trim().to_string());
                 if d.pw_state.as_ref().map(|s| &s.0) != Some(&key) { let h = be.has_smb_password(&key.0, &key.1); d.pw_state = Some((key, h)); }
@@ -782,6 +858,10 @@ fn settings(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
                     if fixed(ui, "set-del-pw", |ui| theme::plain(ui, &t("settings.delete_pw"), has)).clicked() { d.pw_state = None; if let Err(_) = be.delete_smb_password(&d.smb_server, &d.smb_user) { st.banner = Some((false, Msg::Key("err.secret_store"))); } }
                 });
             }
+            field(ui, "set-share", t("common.share"), &mut d.smb_share, false);
+            share_rows(ui, &mut st.shares, be, false, &d.smb_server, &d.smb_user, &d.smb_pass, &mut d.smb_share, &d.smb_mount);
+            #[cfg(target_os = "macos")]
+            folder_row(ui, be, "set-mount", &t("wizard.mount_folder"), &mut d.smb_mount);
             ui.horizontal_wrapped(|ui| {
                 // stays enabled while probing (a disabled button drops the keyboard focus); a click during a probe does nothing
                 if fixed(ui, "set-test", |ui| ui.add(egui::Button::new(t("common.test_connection")))).clicked() && !st.busy.contains("probe") {
@@ -879,7 +959,7 @@ mod tests {
     use std::cell::RefCell;
 
     #[derive(Default)]
-    struct Fake { configured: bool, snap: Option<Snapshot>, cfg: Option<Config>, sent: RefCell<Vec<String>>, notices: RefCell<Vec<Notice>> }
+    struct Fake { configured: bool, snap: Option<Snapshot>, cfg: Option<Config>, sent: RefCell<Vec<String>>, notices: RefCell<Vec<Notice>>, pick: Option<PathBuf> }
     impl Backend for Fake {
         fn configured(&self) -> bool { self.configured }
         fn snapshot(&self) -> Option<Snapshot> { self.snap.clone() }
@@ -890,7 +970,9 @@ mod tests {
         fn probe(&self, _c: Config) { self.sent.borrow_mut().push("probe".into()); }
         fn finish_setup(&self, _c: Config, _p: Option<String>) { self.sent.borrow_mut().push("setup".into()); }
         fn take_notices(&self) -> Vec<Notice> { std::mem::take(&mut *self.notices.borrow_mut()) }
-        fn pick_folder(&self, _i: Option<&Path>) -> Option<PathBuf> { None }
+        fn list_shares(&self, q: ShareQuery) { self.sent.borrow_mut().push(format!("list:{}", q.0)); }
+        fn browse_share(&self, q: ShareQuery, share: String, _mp: String) { self.sent.borrow_mut().push(format!("browse:{}/{share}", q.0)); }
+        fn pick_folder(&self, _i: Option<&Path>) -> Option<PathBuf> { self.pick.clone() }
         fn open_folder(&self, _p: &Path) {}
         fn autostart_enabled(&self) -> bool { true }
         fn set_autostart(&self, _o: bool) -> Result<(), String> { Ok(()) }
@@ -1198,6 +1280,60 @@ mod tests {
         for tab in [Tab::Settings, Tab::Logs, Tab::Dashboard] { st.tab = tab; assert_eq!(tab_ids(&s, &mut st), first, "tab ids changed after switching to another tab"); }
     }
 
+    /// v2.1.0: server, user, password, then share and folder; the list and browse buttons sit under the share field.
+    #[test]
+    fn smb_fields_are_asked_in_order_in_wizard_and_settings() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        i18n::set_language("en");
+        let order = |texts: Vec<String>, password: &str| {
+            let at = |want: &str| texts.iter().position(|x| x == want).unwrap_or_else(|| panic!("{want} missing in {texts:?}"));
+            let v = [at("Server"), at("User name"), at(password), at("Share and folder"), at("Get share list"), at("Browse folder…")];
+            assert!(v.windows(2).all(|w| w[0] < w[1]), "{v:?} {texts:?}");
+        };
+        let shot = |st: &mut UiState, be: &Fake| {
+            let s = Session::new();
+            s.frame(st, be, vec![]);
+            let out = s.ctx.run_ui(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Default::default(), egui::vec2(900.0, 2400.0))), time: Some(20.0), ..Default::default() }, |ui| draw(ui, st, be));
+            let mut texts = vec![];
+            fn walk(s: &egui::Shape, v: &mut Vec<String>) { match s { egui::Shape::Text(t) => v.push(t.galley.text().to_string()), egui::Shape::Vec(x) => x.iter().for_each(|s| walk(s, v)), _ => {} } }
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+            texts
+        };
+        let mut st = UiState::new();
+        (st.wiz.step, st.wiz.dest_smb) = (2, true);
+        order(shot(&mut st, &Fake { configured: false, ..Default::default() }), "Password");
+        let mut st = UiState::new();
+        st.tab = Tab::Settings;
+        order(shot(&mut st, &dash()), "New password");
+    }
+
+    #[test]
+    fn share_answers_fill_the_field_and_refuse_folders_outside_the_share() {
+        let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let key: ShareQuery = ("nas".into(), "kim".into(), "".into());
+        let mut st = UiState::new();
+        let reply = |got| ShareReply { query: ("nas".into(), "kim".into(), "".into()), got };
+        let n = || Notice { label: "shares".into(), ok: true, code: None, message: String::new(), share: None };
+        let ask = |st: &mut UiState| { st.shares.key = key.clone(); st.shares.pending = Some((true, "backup".into())); st.wiz.smb_share = "backup".into(); };
+        let mut be = Fake { configured: false, ..Default::default() };
+        ask(&mut st);
+        absorb(&mut st, &be, Notice { share: Some(reply(ShareGot::List(vec![]))), ..n() });
+        assert!(st.shares.status == Some(Msg::Key("common.share_none")) && st.shares.pending.is_none());
+        be.pick = Some("/nowhere/share/dev/a".into());
+        ask(&mut st);
+        absorb(&mut st, &be, Notice { share: Some(reply(ShareGot::Root(BrowseMount::kept("/nowhere/share".into())))), ..n() });
+        assert_eq!(st.wiz.smb_share, "backup/dev/a");
+        be.pick = Some("/nowhere/other".into());
+        ask(&mut st);
+        absorb(&mut st, &be, Notice { share: Some(reply(ShareGot::Root(BrowseMount::kept("/nowhere/share".into())))), ..n() });
+        assert!(st.wiz.smb_share == "backup" && st.shares.status == Some(Msg::Key("common.share_outside")));
+        // an answer for a server that was edited meanwhile changes nothing
+        ask(&mut st);
+        st.shares.key.0 = "nas2".into();
+        absorb(&mut st, &be, Notice { share: Some(reply(ShareGot::List(vec!["x".into()]))), ..n() });
+        assert!(st.shares.list.as_ref().is_none_or(|l| l.is_empty()) && st.shares.pending.is_some());
+    }
+
     #[test]
     fn helpers_behave() {
         let _g = i18n::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1217,11 +1353,11 @@ mod tests {
         let be = Fake::default();
         let mut st = UiState::new();
         st.draft = Some(SettingsDraft { cfg: dash().cfg.unwrap(), scanners: String::new(), pins: String::new(), idle_hours: 24, idle_hours0: 24, pw_state: None, smb_pass: String::new(), smb_server: String::new(), smb_user: String::new(), smb_share: String::new(), smb_mount: String::new(), autostart: false });
-        absorb(&mut st, &be, Notice { label: "save".into(), ok: false, code: Some("evicted_projects_exist".into()), message: "3".into() });
+        absorb(&mut st, &be, Notice { label: "save".into(), ok: false, code: Some("evicted_projects_exist".into()), message: "3".into(), share: None });
         assert_eq!(st.root_switch.as_ref().map(|r| r.0), Some(3));
-        absorb(&mut st, &be, Notice { label: "save_restore".into(), ok: true, code: None, message: "{\"restart_required\":true}".into() });
+        absorb(&mut st, &be, Notice { label: "save_restore".into(), ok: true, code: None, message: "{\"restart_required\":true}".into(), share: None });
         assert!(st.restart_needed && st.root_switch.is_none());
-        absorb(&mut st, &be, Notice { label: "probe".into(), ok: false, code: None, message: "nope".into() });
+        absorb(&mut st, &be, Notice { label: "probe".into(), ok: false, code: None, message: "nope".into(), share: None });
         assert_eq!(st.wiz.probe.as_ref().map(|r| r.clone().map_err(|m| m.text())), Some(Err("nope".into())));
     }
     /// R7-4: the open language list is a focusable container and the first Tab stop: every focusable node in it has a name.
@@ -1382,7 +1518,7 @@ mod tests {
         let be = Fake::default();
         let mut st = UiState::new();
         st.wiz.error = Some(Msg::Raw("autostart failed".into()));
-        absorb(&mut st, &be, Notice { label: "setup".into(), ok: true, code: None, message: String::new() });
+        absorb(&mut st, &be, Notice { label: "setup".into(), ok: true, code: None, message: String::new(), share: None });
         assert!(st.wiz.error.is_none());
         assert_eq!(st.banner.as_ref().map(|b| (b.0, b.1.text())), Some((false, "autostart failed".to_string())));
         assert_eq!(localize("socket_path", ""), t("err.socket_path"));
