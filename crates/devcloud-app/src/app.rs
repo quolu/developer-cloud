@@ -2,7 +2,7 @@
 use crate::i18n::{self, t, tf};
 use crate::p6;
 use crate::tray::{IconState, TrayStatus};
-use crate::ui::{Backend, Notice};
+use crate::ui::{Backend, Notice, ShareGot, ShareQuery, ShareReply};
 use crate::window::UserEvent;
 use devcloud_core::config::{default_state_dir, Config};
 use devcloud_core::control::{Engine, Request, Response};
@@ -68,8 +68,13 @@ impl Shared {
 
 fn gib(b: u64) -> String { format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64) }
 
+fn share_notice(query: ShareQuery, r: devcloud_core::Result<ShareGot>) -> Notice {
+    let (ok, code, message, got) = match r { Ok(got) => (true, None, String::new(), got), Err(e) => (false, Some(e.code().to_string()), e.detail(), ShareGot::Failed) };
+    Notice { label: "shares".into(), ok, code, message, share: Some(ShareReply { query, got }) }
+}
+
 fn notice(label: &str, r: Response) -> Notice {
-    Notice { label: label.into(), ok: r.ok, code: r.code, message: if r.ok { r.data.map(|d| d.to_string()).unwrap_or_default() } else { r.detail.or(r.error).unwrap_or_default() } }
+    Notice { label: label.into(), ok: r.ok, code: r.code, message: if r.ok { r.data.map(|d| d.to_string()).unwrap_or_default() } else { r.detail.or(r.error).unwrap_or_default() }, share: None }
 }
 
 impl AppBackend {
@@ -92,7 +97,7 @@ impl AppBackend {
             Ok(e) => sh.set_engine(e),
             Err(e) => {
                 *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail()));
-                sh.push(Notice { label: "start".into(), ok: false, code: Some(e.code().into()), message: e.detail() });
+                sh.push(Notice { label: "start".into(), ok: false, code: Some(e.code().into()), message: e.detail(), share: None });
                 sh.resave_pending(path);
             }
         });
@@ -150,13 +155,13 @@ fn pump(sh: Arc<Shared>) {
 fn resave(sh: Arc<Shared>, path: PathBuf, label: &str, mut cfg: Config) {
     let label = label.to_string();
     std::thread::spawn(move || {
-        let fail = |code: &str, m: String| sh.push(Notice { label: label.clone(), ok: false, code: Some(code.into()), message: m });
+        let fail = |code: &str, m: String| sh.push(Notice { label: label.clone(), ok: false, code: Some(code.into()), message: m, share: None });
         if cfg.state_dir.as_os_str().is_empty() { if let Some(sd) = default_state_dir() { cfg.state_dir = sd; } }
         if let Err(e) = cfg.validate() { return fail(e.code(), e.detail()); }
         if let Err(e) = cfg.save_atomic(&path) { return fail(e.code(), e.detail()); }
         *sh.loaded.lock().unwrap() = Some(cfg.clone());
         match devcloud_runtime::start_engine(cfg, path, true) {
-            Ok(e) => { *sh.startup_error.lock().unwrap() = None; sh.set_engine(e); sh.push(Notice { label: label.clone(), ok: true, code: None, message: "{\"restart_required\":false}".into() }); }
+            Ok(e) => { *sh.startup_error.lock().unwrap() = None; sh.set_engine(e); sh.push(Notice { label: label.clone(), ok: true, code: None, message: "{\"restart_required\":false}".into(), share: None }); }
             Err(e) => { *sh.startup_error.lock().unwrap() = Some((e.code().into(), e.detail())); fail(e.code(), e.detail()); }
         }
     });
@@ -200,22 +205,22 @@ impl Backend for AppBackend {
         std::thread::spawn(move || {
             let r = devcloud_core::control::probe(&cfg);
             let (code, message) = match &r { Ok(()) => (None, String::new()), Err(e) => (Some(e.code().to_string()), e.detail()) };
-            sh.push(Notice { label: "probe".into(), ok: r.is_ok(), code, message });
+            sh.push(Notice { label: "probe".into(), ok: r.is_ok(), code, message, share: None });
         });
     }
 
     fn finish_setup(&self, mut cfg: Config, smb_password: Option<String>) {
         let (sh, path) = (self.sh.clone(), self.config_path.clone());
         std::thread::spawn(move || {
-            let done = |ok: bool, m: String| sh.push(Notice { label: "setup".into(), ok, code: None, message: m });
-            let fail = |e: devcloud_core::Error| sh.push(Notice { label: "setup".into(), ok: false, code: Some(e.code().into()), message: e.detail() });
+            let done = |ok: bool, m: String| sh.push(Notice { label: "setup".into(), ok, code: None, message: m, share: None });
+            let fail = |e: devcloud_core::Error| sh.push(Notice { label: "setup".into(), ok: false, code: Some(e.code().into()), message: e.detail(), share: None });
             let Some(sd) = default_state_dir() else { return done(false, t("app.no_data_dir")) };
             cfg.state_dir = sd;
             if let Err(e) = cfg.validate() { return fail(e); }
             if let Some(m) = &cfg.mount {
                 let r = m.share_url.strip_prefix("smb://").and_then(|r| r.split_once('@')).map(|(u, rest)| (u.trim().to_string(), rest.split('/').next().unwrap_or("").trim().to_string()));
                 let Some((user, host)) = r.filter(|(u, h)| !u.is_empty() && !h.is_empty()) else { return done(false, t("app.share_incomplete")) };
-                if let Some(pw) = &smb_password { if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e }); } }
+                if let Some(pw) = &smb_password { if let Err(e) = p6::store_smb_password(&host, &user, pw) { return sh.push(Notice { label: "setup".into(), ok: false, code: Some("secret_store".into()), message: e, share: None }); } }
             }
             if let Err(e) = cfg.save_atomic(&path) { return fail(e); }
             sh.configured.store(true, Ordering::Relaxed);
@@ -228,6 +233,21 @@ impl Backend for AppBackend {
     }
 
     fn take_notices(&self) -> Vec<Notice> { std::mem::take(&mut *self.sh.notices.lock().unwrap()) }
+    fn list_shares(&self, query: ShareQuery) {
+        let sh = self.sh.clone();
+        std::thread::spawn(move || {
+            let r = devcloud_core::mount::list_shares(&query.0, &query.1, Some(&query.2));
+            sh.push(share_notice(query, r.map(ShareGot::List)));
+        });
+    }
+    fn browse_share(&self, query: ShareQuery, share: String, mount_point: String) {
+        let sh = self.sh.clone();
+        std::thread::spawn(move || {
+            let mp = Some(mount_point.trim()).filter(|m| !m.is_empty()).map(Path::new);
+            let r = devcloud_core::mount::mount_share_for_browse(&query.0, &query.1, &share, Some(&query.2), mp);
+            sh.push(share_notice(query, r.map(ShareGot::Root)));
+        });
+    }
     fn pick_folder(&self, initial: Option<&Path>) -> Option<PathBuf> { p6::pick_folder(initial) }
     fn open_folder(&self, path: &Path) { p6::open_in_file_manager(path) }
     fn autostart_enabled(&self) -> bool { p6::is_autostart_enabled() }
@@ -252,7 +272,7 @@ impl Backend for AppBackend {
     fn relaunch(&self) {
         // quit only once the new process exists: a failed spawn must not leave the user with no app
         let spawned = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--relaunch").spawn());
-        match spawned { Ok(_) => self.sh.send(UserEvent::Quit), Err(e) => self.sh.push(Notice { label: "relaunch".into(), ok: false, code: None, message: e.to_string() }) }
+        match spawned { Ok(_) => self.sh.send(UserEvent::Quit), Err(e) => self.sh.push(Notice { label: "relaunch".into(), ok: false, code: None, message: e.to_string(), share: None }) }
     }
     fn now(&self) -> u64 { devcloud_core::core::now() }
     fn default_developer_root(&self) -> Option<PathBuf> { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join("Developer")).filter(|p| p.is_dir()) }
