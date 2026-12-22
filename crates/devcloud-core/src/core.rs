@@ -5,12 +5,13 @@ use crate::config::{Config, MountConfig};
 use crate::events::{Event, EventBus};
 use crate::gate::{staged_path, OsTransparentGate};
 use crate::safety::SafetyGuard;
+use crate::tree::{self, IndexedTree};
 use crate::{Error, Result};
 use std::fs::{self, File};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// An empty folder is never a whole project: after a crash it is an unmounted stub whose archive is the only copy.
 /// Empty, or holding only the gate's marker file (an offline stub left by an older CLI): no user data either way.
@@ -37,7 +38,11 @@ fn clear_marker(dir: &std::path::Path) { let _ = fs::remove_file(dir.join(crate:
 
 /// Moves `from` to `to` without ever replacing something that is already there (AlreadyExists instead). Files go through a hard link (atomic, fails if `to` exists), folders through create_dir + rename.
 pub(crate) fn move_noreplace(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    if fs::symlink_metadata(from)?.is_dir() {
+    let m = fs::symlink_metadata(from)?;
+    // Windows: a link or junction is renamed as itself (a hard link would not carry a folder link)
+    #[cfg(windows)]
+    if m.file_type().is_symlink() { if to.symlink_metadata().is_ok() { return Err(std::io::ErrorKind::AlreadyExists.into()); } return fs::rename(from, to); }
+    if m.is_dir() {
         #[cfg(unix)]
         { fs::create_dir(to)?; if let Err(e) = fs::rename(from, to) { let _ = fs::remove_dir(to); return Err(e); } return Ok(()); }
         #[cfg(not(unix))]
@@ -72,7 +77,7 @@ pub fn merge_into(staged: &std::path::Path, dir: &std::path::Path, rec: &std::pa
                 let (fm, tm) = (fs::symlink_metadata(&from)?, fs::symlink_metadata(&to)?);
                 if fm.is_dir() && tm.is_dir() { used |= merge_into(&from, &to, &rec.join(&name))?; fs::remove_dir(&from)?; }
                 else if fm.is_file() && tm.is_file() && same_bytes(&from, &to)? { fs::remove_file(&from)?; }
-                else if fm.file_type().is_symlink() && tm.file_type().is_symlink() && fs::read_link(&from)? == fs::read_link(&to)? { fs::remove_file(&from)?; }
+                else if fm.file_type().is_symlink() && tm.file_type().is_symlink() && fs::read_link(&from)? == fs::read_link(&to)? { fs::remove_file(&from).or_else(|_| fs::remove_dir(&from))?; }
                 else { fs::create_dir_all(rec)?; place_unique(&from, rec, &name)?; used = true; }
             }
             Err(err) => return Err(err),
@@ -122,7 +127,16 @@ pub struct Core {
     extracts: (Mutex<usize>, std::sync::Condvar),
     /// Per project: (restore attempts finished, last failure as (text, remote unreachable)). A caller that waited on the project lock while an attempt failed gets that failure instead of starting another full extract.
     hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,
+    /// Tree manifests of evicted projects in RAM; the per-project lock makes one reader do a backfill.
+    trees: Mutex<std::collections::HashMap<String, TreeSlot>>,
+    /// Projects whose last mirror/evict failed with a local I/O error.
+    backoff: Mutex<std::collections::HashMap<String, Backoff>>,
 }
+
+type TreeSlot = Arc<Mutex<Option<Arc<IndexedTree>>>>;
+struct Backoff { fingerprint: String, fails: usize, until: Instant }
+/// Waits after the 1st, 2nd and every later failure of one (project, fingerprint). The retry after the wait is the self-exit.
+const BACKOFF: [Duration; 3] = [Duration::from_secs(5 * 60), Duration::from_secs(15 * 60), Duration::from_secs(60 * 60)];
 
 /// Held for the whole hydrate/mirror/evict of one project. flock/LockFileEx locks are per open handle, so this
 /// also excludes other threads of this process, not only other processes.
@@ -150,7 +164,7 @@ impl Core {
         let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
         let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
         let hot = RwLock::new(Hot { idle_secs: cfg.idle_secs, zstd_level: cfg.zstd_level, remote_root: cfg.remote_root.clone(), mount: cfg.mount.clone() });
-        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), extracts: Default::default(), hydrations: Mutex::new(Default::default()) })
+        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), extracts: Default::default(), hydrations: Mutex::new(Default::default()), trees: Default::default(), backoff: Default::default() })
     }
 
     pub fn hot(&self) -> Hot { self.hot.read().unwrap().clone() }
@@ -160,6 +174,7 @@ impl Core {
     pub fn reload_config(&self, new: &Config) {
         *self.hot.write().unwrap() = Hot { idle_secs: new.idle_secs, zstd_level: new.zstd_level, remote_root: new.remote_root.clone(), mount: new.mount.clone() };
         *self.guard.write().unwrap() = SafetyGuard::new(&new.pins);
+        self.backoff.lock().unwrap().clear();
         self.events.emit(Event::ConfigUpdated);
     }
 
@@ -173,6 +188,7 @@ impl Core {
 
     fn set_state(&self, project: &str, s: State) -> Result<()> {
         self.db().set_state(project, s)?;
+        if s == State::Local { self.drop_tree(project); }
         self.events.emit(Event::ProjectStateChanged { project: project.into(), state: s.as_str().into() });
         Ok(())
     }
@@ -318,6 +334,39 @@ impl Core {
         }
     }
 
+    /// The tree of a mirrored project, for a gate answering listing and metadata of its stub. Never takes the project lock
+    /// (a gate callback may run while a restore holds it) and never restores. Errors when there is no usable manifest and the share is away.
+    pub fn tree(&self, project: &str) -> Result<Arc<IndexedTree>> {
+        let path = tree::manifest_path(&self.cfg.state_dir, project)?;
+        let slot = self.trees.lock().unwrap().entry(project.to_string()).or_default().clone();
+        let mut cached = slot.lock().unwrap();
+        if let Some(t) = &*cached { return Ok(t.clone()); }
+        let sha = self.db().get(project)?.map(|r| r.remote_sha).unwrap_or_default();
+        let m = match tree::load(&path, project).filter(|m| sha.is_empty() || m.archive_sha256 == sha) {
+            Some(m) => m,
+            None => {
+                self.remote_up()?;
+                let m = tree::from_archive(&self.remote_root(), project)?;
+                let _ = tree::save(&path, &m); // an unwritable state folder only costs another backfill
+                m
+            }
+        };
+        let t = Arc::new(IndexedTree::new(m.entries));
+        *cached = Some(t.clone());
+        Ok(t)
+    }
+
+    fn drop_tree(&self, project: &str) { self.trees.lock().unwrap().remove(project); }
+
+    /// Writes the manifest of the folder that was just found equal to archive `m`. A failure is covered by the backfill in `tree`.
+    fn write_manifest(&self, project: &str, dir: &std::path::Path, m: &Meta) {
+        let Ok(path) = tree::manifest_path(&self.cfg.state_dir, project) else { return };
+        if tree::load(&path, project).is_some_and(|x| x.archive_sha256 == m.sha256) { return; }
+        let res = tree::from_dir(dir).and_then(|entries| tree::save(&path, &tree::Manifest { project: project.into(), fingerprint: m.fingerprint.clone(), archive_sha256: m.sha256.clone(), entries }));
+        if let Err(e) = res { self.events.emit(Event::Error { project: project.into(), message: e.to_string(), code: e.code().into() }); }
+        self.drop_tree(project);
+    }
+
     /// Sync the DB with top-level directories (ignores files and dot-dirs).
     pub fn scan(&self) -> Result<Vec<Row>> {
         let t = now();
@@ -337,7 +386,12 @@ impl Core {
         let rows = self.db().list()?; // released before forget(): the DB mutex is not re-entrant
         let mut forgot = false;
         for r in &rows {
-            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() { self.db().forget(&r.name)?; forgot = true; }
+            if r.state == State::Local && !seen.contains(&r.name) && !self.cfg.project_dir(&r.name).exists() {
+                self.db().forget(&r.name)?;
+                forgot = true;
+                self.drop_tree(&r.name);
+                if let Ok(p) = tree::manifest_path(&self.cfg.state_dir, &r.name) { let _ = fs::remove_file(p); }
+            }
         }
         if forgot { self.db().list() } else { Ok(rows) }
     }
@@ -350,6 +404,7 @@ impl Core {
 
     /// Returns true if a new archive was written, false if the mirror was already current.
     pub fn mirror_if_dirty(&self, project: &str) -> Result<bool> {
+        self.backoff.lock().unwrap().remove(project);
         let _f = self.flight(project)?;
         self.mirror_locked(project).map(|m| m.1)
     }
@@ -363,20 +418,27 @@ impl Core {
         let fp = fpr.0.clone();
         if let Some(m) = archive::read_meta(&self.hot().remote_root, project)? {
             let on_disk = fs::metadata(archive::archive_path(&self.hot().remote_root, project)).map(|x| x.len()).ok();
-            if row.fingerprint == fp && row.remote_sha == m.sha256 && on_disk == Some(m.size) { return Ok((m, false)); }
+            if row.fingerprint == fp && row.remote_sha == m.sha256 && on_disk == Some(m.size) { self.write_manifest(project, &dir, &m); return Ok((m, false)); }
         }
         self.set_state(project, State::Mirroring)?;
         let res = archive::write_archive_with(&dir, &self.hot().remote_root, project, self.hot().zstd_level, fpr, &|| Ok(archive::fingerprint(&dir)?.0 == fp));
         self.set_state(project, State::Local)?;
         let m = res?.ok_or_else(|| Error::Invalid(crate::Problem::Changed))?;
         self.db().set_mirror(project, &fp, &m)?;
+        self.write_manifest(project, &dir, &m);
         Ok((m, true))
     }
 
     /// Evict only when idle, safe, and the mirror is verified. Returns true if evicted.
-    pub fn evict_if_eligible(&self, project: &str) -> Result<bool> { self.evict_at(project, now()) }
+    pub fn evict_if_eligible(&self, project: &str) -> Result<bool> { self.evict_locking(project, now()) }
 
+    /// A manual "evict now": also forgets the backoff of earlier failures.
     pub fn evict_at(&self, project: &str, at: u64) -> Result<bool> {
+        self.backoff.lock().unwrap().remove(project);
+        self.evict_locking(project, at)
+    }
+
+    fn evict_locking(&self, project: &str, at: u64) -> Result<bool> {
         let _f = self.flight(project)?;
         let row = self.row(project)?;
         if row.state != State::Local || row.pinned || at < row.last_active + self.hot().idle_secs { return Ok(false); }
@@ -385,13 +447,13 @@ impl Core {
         // the restore's swap is still outstanding: the folder is still the gate's mount, so it is "in use" like a busy folder
         if self.gate.activation_pending(&dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_("the restore is still being put in place".into())); }
         // A busy folder is in use right now: restart its idle window instead of evicting it the moment the editor closes.
-        if let Err(r) = self.guard.read().unwrap().check(project, &dir) { self.db().touch(project, at.min(now()))?; return Err(unsafe_(r)); }
+        if let Err(r) = self.guard.read().unwrap().check(project, &dir, &|p| self.gate.is_stub(p)) { self.db().touch(project, at.min(now()))?; return Err(unsafe_(r)); }
         // Nothing writes last_active while a project is edited, so the newest mtime in the tree is the activity evidence.
         let newest = archive::max_mtime(&dir)?;
         if newest > row.last_active { self.db().touch(project, newest)?; if at < newest + self.hot().idle_secs { return Ok(false); } }
         self.mirror_locked(project)?;
         // Re-check after the (possibly long) mirror: handles and content must be unchanged.
-        self.guard.read().unwrap().check(project, &dir).map_err(unsafe_)?;
+        self.guard.read().unwrap().check(project, &dir, &|p| self.gate.is_stub(p)).map_err(unsafe_)?;
         if archive::fingerprint(&dir)?.0 != self.row(project)?.fingerprint { return Err(Error::Invalid(crate::Problem::Changed)); }
         self.set_state(project, State::Evicting)?;
         // Move the body aside (one rename event at the project path), mount the stub, only then delete: deleting in place makes
@@ -445,8 +507,9 @@ impl Core {
         // A native folder with content is never swapped out (RC7 R7-1: a later Restore would delete the user's current files): it only fixes the row.
         // Never stat the project path when the gate holds the mount: this may be running inside that mount's own callback (D-RC8-1).
         // Where the restore fills the folder in place, a non-stub folder under an EVICTED/HYDRATING row may be a PARTIAL fill: it is LOCAL only when it is exactly what was archived, otherwise the restore completes it below. LOCAL would mirror the partial tree over the full archive.
-        let partial_possible = self.gate.fills_in_place() && archive::fingerprint(&dir).map(|f| f.0 != row.fingerprint).unwrap_or(true);
-        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) && !partial_possible {
+        // Asked last, and only of a folder that is no stub: the walk must never run over a live placeholder stub.
+        let partial_possible = || self.gate.fills_in_place() && archive::fingerprint(&dir).map(|f| f.0 != row.fingerprint).unwrap_or(true);
+        if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) && !partial_possible() {
             self.set_state(project, State::Local)?;
             self.db().touch(project, now())?;
             return Ok(false);
@@ -557,7 +620,9 @@ impl Core {
     }
 
     /// One lifecycle pass: mirror dirty idle folders and evict eligible ones. Per-project errors are collected, never fatal.
-    pub fn cycle(&self) -> Result<Vec<(String, Error)>> {
+    pub fn cycle(&self) -> Result<Vec<(String, Error)>> { self.cycle_at(Instant::now()) }
+
+    fn cycle_at(&self, at: Instant) -> Result<Vec<(String, Error)>> {
         let mut errs = vec![];
         let rows = self.scan()?;
         let online = self.refresh_online();
@@ -567,7 +632,20 @@ impl Core {
         if self.paused() || !online { return Ok(errs); }
         for r in rows {
             if r.state != State::Local { continue; }
-            if let Err(e) = self.evict_if_eligible(&r.name) { errs.push((r.name, e)); }
+            let current = || archive::fingerprint(&self.cfg.project_dir(&r.name)).map(|f| f.0).unwrap_or_default();
+            let waiting = self.backoff.lock().unwrap().get(&r.name).map(|b| (b.fingerprint.clone(), at < b.until));
+            if let Some((fp, true)) = waiting { if current() == fp { continue; } }
+            match self.evict_if_eligible(&r.name) {
+                Err(e @ Error::Io(_)) => {
+                    let fp = current();
+                    let mut b = self.backoff.lock().unwrap();
+                    let fails = b.get(&r.name).filter(|x| x.fingerprint == fp).map_or(0, |x| x.fails);
+                    b.insert(r.name.clone(), Backoff { fingerprint: fp, fails: fails + 1, until: at + BACKOFF[fails.min(BACKOFF.len() - 1)] });
+                    if fails == 0 { errs.push((r.name, e)); } // reported once per (project, fingerprint)
+                }
+                Err(e) => errs.push((r.name, e)),
+                Ok(_) => { self.backoff.lock().unwrap().remove(&r.name); }
+            }
         }
         Ok(errs)
     }
@@ -599,5 +677,32 @@ mod tests {
         fs::create_dir(&d1).unwrap(); fs::create_dir(&d2).unwrap(); fs::write(d2.join("k"), "k").unwrap();
         assert!(move_noreplace(&d1, &d2).is_err());
         assert!(d2.join("k").exists());
+    }
+
+    /// A local I/O failure is retried after 5, 15, then 60 minutes, reported once, and retried at once after a change.
+    #[test]
+    fn cycle_backs_off_a_failing_project_and_recovers() {
+        let t = tempfile::tempdir().unwrap();
+        let (root, remote) = (t.path().join("Dev"), t.path().join("share"));
+        fs::create_dir_all(root.join("p")).unwrap(); fs::create_dir_all(&remote).unwrap();
+        fs::write(root.join("p/f"), "x").unwrap();
+        let cfg = Config { developer_root: root.clone(), remote_root: remote.clone(), state_dir: t.path().join("st"), idle_secs: 0, zstd_level: 3, mount: None, scanner_images: vec![], pins: vec![], language: String::new() };
+        let c = Core::new(cfg, Arc::new(crate::gate::MarkerGate)).unwrap();
+        let block = remote.join("p.tar.zst.tmp");
+        fs::create_dir(&block).unwrap(); // the archive cannot be written
+        let (t0, min) = (Instant::now(), Duration::from_secs(60));
+        let state = || c.scan().unwrap()[0].state;
+        let fails = || c.backoff.lock().unwrap().get("p").map_or(0, |b| b.fails);
+        assert_eq!(c.cycle_at(t0).unwrap().len(), 1);
+        assert_eq!(c.cycle_at(t0 + min).unwrap().len(), 0);
+        assert_eq!(fails(), 1, "not retried inside the wait");
+        assert_eq!(c.cycle_at(t0 + 6 * min).unwrap().len(), 0, "the same failure is not reported twice");
+        assert_eq!(fails(), 2);
+        fs::write(root.join("p/g"), "new").unwrap();
+        assert_eq!(c.cycle_at(t0 + 7 * min).unwrap().len(), 1, "a changed folder is tried at once");
+        fs::remove_dir(&block).unwrap();
+        c.cycle_at(t0 + 13 * min).unwrap();
+        assert_eq!(state(), State::Evicted);
+        assert_eq!(fails(), 0);
     }
 }

@@ -675,7 +675,7 @@ pub fn root_problem(root: &str) -> Option<String> {
 /// Top-level folders that are the base of a linked git worktree elsewhere: they are never moved while that worktree exists.
 pub fn auto_protected(root: &Path) -> Vec<String> {
     let Ok(rd) = std::fs::read_dir(root) else { return vec![] };
-    let mut v: Vec<String> = rd.flatten().filter(|e| e.path().join(".git/worktrees").is_dir() && devcloud_core::safety::external_worktree(&e.path()).is_some()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    let mut v: Vec<String> = rd.flatten().filter(|e| e.path().join(".git/worktrees").is_dir() && devcloud_core::safety::external_worktree(&e.path(), &|_| false).is_some()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();
     v
 }

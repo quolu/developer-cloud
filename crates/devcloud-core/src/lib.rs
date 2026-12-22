@@ -9,6 +9,9 @@ pub mod lock;
 pub mod gate;
 pub mod mount;
 pub mod safety;
+pub mod tree;
+#[cfg(windows)]
+mod winlink;
 
 pub use crate::core::Core;
 pub use config::Config;

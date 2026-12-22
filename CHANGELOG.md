@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.1.1
+- Evicted folders stay evicted when they are only listed or inspected. All three systems now answer folder listings and file metadata from a local tree manifest; reading a file, or changing something inside (Linux, Windows), restores the folder. A manifest missing from an earlier version is built from the archive once; while the share is away and no manifest exists, listing fails instead of restoring.
+- macOS: the stub volumes tell Spotlight not to index them.
+- Windows: `scanner_images` now adds to the built-in list (it replaced it) and matches with or without `.exe`; ESET and Everything are built in.
+- A repository with an evicted linked worktree can be evicted, and checking it no longer restores the worktree.
+- Links and junctions longer than 100 bytes are archived; sockets and FIFOs are skipped. A project with links is archived once again after the update.
+- A project that fails to archive with a local file error is retried after 5, 15, then 60 minutes and reported once, instead of every minute.
+
 ## 2.1.0
 - The network share is labelled SMB, and its fields are asked in order: server, user name, password, share and folder (macOS: then the mount folder).
 - New: "Get share list" lists the server's shared folders, and "Browse folder…" picks a folder inside the share with the system's folder dialog. Typing still works. Browsing never saves the password.

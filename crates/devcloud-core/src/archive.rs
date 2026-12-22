@@ -70,49 +70,67 @@ pub fn sweep_tmp(dir: &Path) -> Result<usize> {
 }
 
 #[cfg(unix)]
-fn mode(m: &fs::Metadata) -> u32 { std::os::unix::fs::MetadataExt::mode(m) }
+pub(crate) fn mode(m: &fs::Metadata) -> u32 { std::os::unix::fs::MetadataExt::mode(m) }
 #[cfg(not(unix))]
-fn mode(_: &fs::Metadata) -> u32 { 0 }
-fn mtime_secs(m: &fs::Metadata) -> u64 {
+pub(crate) fn mode(_: &fs::Metadata) -> u32 { 0 }
+pub(crate) fn mtime_secs(m: &fs::Metadata) -> u64 {
     m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())
 }
 
-/// Newest mtime (seconds) of any entry in the tree, directories included so deletions count.
-pub fn max_mtime(dir: &Path) -> Result<u64> {
-    let mut t = 0;
-    for e in fs::read_dir(dir)? {
-        let p = e?.path();
-        let m = fs::symlink_metadata(&p)?;
-        t = t.max(mtime_secs(&m));
-        if m.is_dir() { t = t.max(max_mtime(&p)?); }
-    }
-    Ok(t)
-}
+/// What an entry of a project is. FIFOs, sockets and devices are none of these: they are skipped everywhere.
+pub(crate) enum Node { Dir, File, Link(PathBuf) }
 
-/// Cheap change detector: hash of (path, kind, size, mtime seconds, mode) for files and symlinks; (path, mode) for dirs.
-/// Own detector (not OS atime) so the local copy equals the mirrored one after restore.
-pub fn fingerprint(dir: &Path) -> Result<(String, u64, u64)> {
-    let mut h = Sha256::new();
-    let (mut files, mut bytes) = (0u64, 0u64);
-    fn walk(base: &Path, d: &Path, h: &mut Sha256, files: &mut u64, bytes: &mut u64) -> io::Result<()> {
+/// Depth-first, sorted by name, parents first. A symlink or (Windows) junction is a link and is never descended; other reparse points
+/// (cfapi, WOF, Dedup) are no "name surrogates", so std reports them as the file or folder they are.
+pub(crate) fn walk(base: &Path, f: &mut dyn FnMut(&Path, &Path, &fs::Metadata, &Node) -> Result<()>) -> Result<()> {
+    fn go(base: &Path, d: &Path, f: &mut dyn FnMut(&Path, &Path, &fs::Metadata, &Node) -> Result<()>) -> Result<()> {
         let mut v: Vec<_> = fs::read_dir(d)?.collect::<io::Result<_>>()?;
         v.sort_by_key(|e| e.file_name());
         for e in v {
             let p = e.path();
             let m = fs::symlink_metadata(&p)?;
-            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
-            if m.is_dir() {
-                h.update(format!("d {rel} {:o}\n", mode(&m) & 0o7777));
-                walk(base, &p, h, files, bytes)?;
-            } else {
-                h.update(format!("f {rel} {} {} {:o}\n", m.len(), mtime_secs(&m), mode(&m)));
-                *files += 1;
-                *bytes += m.len();
-            }
+            let node = if m.file_type().is_symlink() { Node::Link(fs::read_link(&p)?) } else if m.is_dir() { Node::Dir } else if m.is_file() { Node::File } else { continue };
+            f(&p, p.strip_prefix(base).unwrap(), &m, &node)?;
+            if matches!(node, Node::Dir) { go(base, &p, f)?; }
         }
         Ok(())
     }
-    walk(dir, dir, &mut h, &mut files, &mut bytes)?;
+    go(base, base, f)
+}
+
+/// A link target without the Windows long-path / NT prefixes.
+pub(crate) fn plain_target(t: &Path) -> PathBuf {
+    if !cfg!(windows) { return t.to_path_buf(); }
+    let s = t.to_string_lossy();
+    match s.strip_prefix(r"\\?\").or_else(|| s.strip_prefix(r"\??\")) {
+        Some(r) if r.starts_with(r"UNC\") => PathBuf::from(format!(r"\\{}", &r[4..])),
+        Some(r) if !r.starts_with("Volume{") => PathBuf::from(r),
+        _ => t.to_path_buf(),
+    }
+}
+
+/// Newest mtime (seconds) of any entry in the tree, directories included so deletions count.
+pub fn max_mtime(dir: &Path) -> Result<u64> {
+    let mut t = 0;
+    walk(dir, &mut |_, _, m, _| { t = t.max(mtime_secs(m)); Ok(()) })?;
+    Ok(t)
+}
+
+/// Cheap change detector: hash of (path, kind, size, mtime seconds, mode) for files, (path, target) for links, (path, mode) for dirs.
+/// Own detector (not OS atime) so the local copy equals the mirrored one after restore.
+pub fn fingerprint(dir: &Path) -> Result<(String, u64, u64)> {
+    let mut h = Sha256::new();
+    let (mut files, mut bytes) = (0u64, 0u64);
+    walk(dir, &mut |_, rel, m, node| {
+        let rel = rel.to_string_lossy();
+        match node {
+            Node::Dir => h.update(format!("d {rel} {:o}\n", mode(m) & 0o7777)),
+            // no mtime or length: a restore recreates the link with its own
+            Node::Link(t) => { let t = plain_target(t).to_string_lossy().into_owned(); h.update(format!("l {rel} {}\n", if cfg!(windows) { t.replace('\\', "/") } else { t })); files += 1; }
+            Node::File => { h.update(format!("f {rel} {} {} {:o}\n", m.len(), mtime_secs(m), mode(m))); files += 1; bytes += m.len(); }
+        }
+        Ok(())
+    })?;
     Ok((hex::encode(h.finalize()), files, bytes))
 }
 
@@ -142,7 +160,7 @@ pub fn write_archive_with(src: &Path, remote: &Path, project: &str, level: i32, 
         let mut tb = tar::Builder::new(&mut enc);
         tb.follow_symlinks(false);
         // shortcut: xattrs/ACLs are not stored by tar-rs append; add a PAX xattr pass if a host needs them.
-        tb.append_dir_all(".", src)?;
+        append_tree(&mut tb, src)?;
         tb.finish()?;
         drop(tb);
         let mut hw = enc.finish()?;
@@ -163,26 +181,58 @@ pub fn write_archive_with(src: &Path, remote: &Path, project: &str, level: i32, 
     res
 }
 
+fn append_tree<W: Write>(tb: &mut tar::Builder<W>, src: &Path) -> Result<()> {
+    tb.append_dir(".", src)?;
+    walk(src, &mut |p, rel, m, node| {
+        match node {
+            Node::Dir => tb.append_dir(rel, p)?,
+            Node::File => {
+                // a dehydrated cloud placeholder (OFFLINE | RECALL_ON_DATA_ACCESS) has no bytes here: archiving it would replace the only good copy
+                #[cfg(windows)]
+                if std::os::windows::fs::MetadataExt::file_attributes(m) & 0x0040_1000 != 0 { return Err(Error::State(format!("{} is a cloud placeholder with no local data", p.display()))); }
+                tb.append_path_with_name(p, rel)?;
+            }
+            Node::Link(t) => {
+                let mut h = tar::Header::new_gnu();
+                h.set_metadata(m);
+                h.set_entry_type(tar::EntryType::Symlink);
+                h.set_size(0);
+                tb.append_link(&mut h, rel, plain_target(t))?; // GNU LongLink for targets over 100 bytes
+            }
+        }
+        Ok(())
+    })
+}
+
+/// Runs `f` over the archive of `project` and verifies SHA-256 and size of the whole compressed stream.
+pub(crate) fn read_verified(remote: &Path, project: &str, f: impl FnOnce(&mut tar::Archive<&mut dyn Read>) -> Result<()>) -> Result<Meta> {
+    let meta = read_meta(remote, project)?.ok_or_else(|| Error::State(format!("no archive for {project}")))?;
+    let mut hr = HashReader { inner: io::BufReader::new(File::open(archive_path(remote, project))?), h: Sha256::new(), n: 0 };
+    {
+        let mut dec = zstd::Decoder::new(&mut hr)?;
+        f(&mut tar::Archive::new(&mut dec as &mut dyn Read))?;
+    }
+    io::copy(&mut hr, &mut io::sink())?; // drain trailing bytes so the hash covers the full file
+    if hex::encode(hr.h.finalize()) != meta.sha256 || hr.n != meta.size { return Err(Error::Checksum(project.into())); }
+    Ok(meta)
+}
+
 /// Extract the archive into `dest` (must not exist), verifying SHA-256 over the whole compressed stream.
 /// On any failure dest is removed so no partial folder is ever activated.
 pub fn extract_verified(remote: &Path, project: &str, dest: &Path) -> Result<Meta> {
-    let meta = read_meta(remote, project)?.ok_or_else(|| Error::State(format!("no archive for {project}")))?;
-    let res = (|| -> Result<()> {
+    let res = read_verified(remote, project, |ar| {
         fs::create_dir_all(dest)?;
-        let mut hr = HashReader { inner: io::BufReader::new(File::open(archive_path(remote, project))?), h: Sha256::new(), n: 0 };
-        {
-            let dec = zstd::Decoder::new(&mut hr)?;
-            let mut ar = tar::Archive::new(dec);
-            ar.set_preserve_permissions(true);
-            ar.set_unpack_xattrs(false);
-            ar.unpack(dest)?;
-        }
-        io::copy(&mut hr, &mut io::sink())?; // drain trailing bytes so the hash covers the full file
-        if hex::encode(hr.h.finalize()) != meta.sha256 || hr.n != meta.size { return Err(Error::Checksum(project.into())); }
+        ar.set_preserve_permissions(true);
+        ar.set_unpack_xattrs(false);
+        #[cfg(unix)]
+        ar.unpack(dest)?;
+        // the project folder of a staging folder `<developer_root>/.devcloud-staging/<project>.tmp` is `<developer_root>/<project>`
+        #[cfg(windows)]
+        crate::winlink::unpack(ar, dest, &dest.parent().and_then(Path::parent).unwrap_or(dest).join(project))?;
         Ok(())
-    })();
+    });
     if res.is_err() { let _ = fs::remove_dir_all(dest); }
-    res.map(|_| meta)
+    res
 }
 
 #[cfg(test)]
