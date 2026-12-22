@@ -86,5 +86,5 @@ fn main() {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn version_line_names_the_workspace_version() { assert_eq!(super::version_line(), "devcloud 2.0.0"); }
+    fn version_line_names_the_workspace_version() { assert_eq!(super::version_line(), "devcloud 2.0.1"); }
 }
