@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.0.1
+- macOS: startup no longer fails with more than about 20 evicted projects. The stub server now answers one request per connection (`Connection: close`), so idle mounts no longer use up its 64 connection slots.
+
 ## 2.0.0
 - **Security, packaging, and offline CLI hardening**: `devcloud evict` and `devcloud hydrate` require the running daemon (offline CLI is read-only for `status`/`pin`/`unpin`/`mirror`/`pause`/`resume` and never writes `.devcloud-stub` shells); macOS loopback WebDAV requires a per-run HTTP Basic secret passed over a pty and rejects traversal paths with 404 before any restore; macOS releases ship as a universal (`arm64` + `x86_64`) Developer ID signed, Apple notarized & stapled zip containing both `Developer Cloud.app` and `devcloud` CLI; Linux releases target Debian 12 / Ubuntu 22.04 (`glibc 2.35`, enforced in CI); every release publishes `SHA256SUMS`.
 - macOS: the SMB password is now written only after `mount_smbfs` has printed its Password prompt (a fixed 1 s wait lost it when the connect was slower, and the test hung for ever); the prompt wait (30 s) and the whole mount (60 s) are bounded and end with "the server did not answer in time".

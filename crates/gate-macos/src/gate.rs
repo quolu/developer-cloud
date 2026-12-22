@@ -167,7 +167,8 @@ fn is_probe(n: &str) -> bool {
 }
 
 fn send(w: &mut TcpStream, code: u16, reason: &str, ctype: &str, extra: &[(&str, String)], body: &[u8], head: bool) -> std::io::Result<()> {
-    write!(w, "HTTP/1.1 {code} {reason}\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\n", body.len())?;
+    // One request per connection: webdavfs_agent pools keep-alive sockets per mount, and idle ones used up MAX_CONNS past ~20 mounts.
+    write!(w, "HTTP/1.1 {code} {reason}\r\nConnection: close\r\nContent-Length: {}\r\nContent-Type: {ctype}\r\n", body.len())?;
     for (k, v) in extra { write!(w, "{k}: {v}\r\n")?; }
     w.write_all(b"\r\n")?;
     if !head { w.write_all(body)?; }
@@ -177,71 +178,65 @@ fn send(w: &mut TcpStream, code: u16, reason: &str, ctype: &str, extra: &[(&str,
 fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
     let (mut w, t) = match (c.try_clone(), c.try_clone()) { (Ok(w), Ok(t)) => (w, t), _ => return };
     let mut r = BufReader::new(c);
-    let refuse = |w: &mut TcpStream, code: u16, reason: &str| { let _ = send(w, code, reason, "text/plain", &close_hdr(true), b"", false); };
-    loop {
-        // Nothing is read for long, allocated or looked up before the secret is proven: a peer without it gets a few seconds and one 401.
-        let _ = t.set_read_timeout(Some(guard::PRE_AUTH_TIMEOUT));
-        let head = match guard::read_head(&mut r) {
-            Ok(h) => h,
-            Err(guard::HeadError::TooLarge(431)) => return refuse(&mut w, 431, "Request Header Fields Too Large"),
-            Err(guard::HeadError::TooLarge(code)) => return refuse(&mut w, code, "Bad Request"),
-            Err(_) => return,
-        };
-        if !guard::authorized(head.auth.as_deref(), &sh.secret) {
-            let _ = send(&mut w, 401, "Unauthorized", "text/plain", &[("WWW-Authenticate", "Basic realm=\"devcloud\"".into()), ("Connection", "close".into())], b"", head.method == "HEAD");
-            return;
-        }
-        let _ = t.set_read_timeout(Some(Duration::from_secs(600)));
-        if head.len > guard::MAX_BODY { return refuse(&mut w, 413, "Payload Too Large"); }
-        let mut body = vec![0u8; head.len as usize];
-        if r.read_exact(&mut body).is_err() { return; }
-        let (method, depth, len) = (head.method, head.depth, head.len);
-        let path = guard::unpct(head.target.split('?').next().unwrap_or("/"));
-        let mut parts = path.trim_start_matches('/').splitn(2, '/');
-        let (name, rel) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").trim_end_matches('/').to_string());
-        let safe = guard::safe_rel(&rel);
-        let proj = sh.projects.lock().unwrap().get(&name).cloned();
-        trace(format!("req {method} {path} depth={depth} len={len}"));
-        let res = (|| -> std::io::Result<()> {
-            if method == "OPTIONS" { return send(&mut w, 200, "OK", "text/plain", &[("DAV", "1".into()), ("Allow", "OPTIONS, PROPFIND, GET, HEAD".into())], b"", false); }
-            let Some(p) = proj.clone() else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
-            *p.last.lock().unwrap() = std::time::Instant::now();
-            if !["PROPFIND", "GET", "HEAD"].contains(&method.as_str()) { return send(&mut w, 405, "Method Not Allowed", "text/plain", &[], b"", false); }
-            // a bad path is refused before anything can start a restore
-            let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
-            let ready = p.phase.lock().unwrap().clone();
-            // Stub root metadata, volume probes: answered without restoring.
-            if matches!(ready, Phase::Stub | Phase::Failed) {
-                if method == "PROPFIND" && rel.is_empty() && depth == "0" { return propfind(&mut w, &path, &[(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok(), true)], false); }
-                if rel.split('/').next().map_or(false, is_probe) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
-            }
-            let staged = match wait_ready(&sh, &name, &p) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
-            let real = staged.join(&safe);
-            trace(format!("serving {}", real.display()));
-            let Ok(m) = std::fs::symlink_metadata(&real) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
-            if method == "PROPFIND" {
-                let mut ents = vec![(path.clone(), Some(m.clone()), m.is_dir())];
-                if depth != "0" && m.is_dir() {
-                    let mut v: Vec<_> = std::fs::read_dir(&real)?.flatten().collect();
-                    v.sort_by_key(|e| e.file_name());
-                    for e in v { if let Ok(em) = std::fs::symlink_metadata(e.path()) { let isd = em.is_dir(); ents.push((format!("{}/{}", path.trim_end_matches('/'), e.file_name().to_string_lossy()), Some(em), isd)); } }
-                }
-                return propfind(&mut w, &path, &ents, true);
-            }
-            if !guard::inside(&staged, &real) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
-            // streamed from the opened file (checked by `inside` above): a large file is never held in memory whole
-            let Some((mut f, len)) = std::fs::File::open(&real).ok().and_then(|f| { let md = f.metadata().ok()?; md.is_file().then(|| (f, md.len())) }) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
-            write!(w, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\nLast-Modified: {}\r\nConnection: close\r\n\r\n", http_date(m.mtime()))?;
-            let r = if method == "HEAD" { w.flush() } else { std::io::copy(&mut (&mut f).take(len), &mut w).and_then(|_| w.flush()) };
-            *p.last.lock().unwrap() = std::time::Instant::now();
-            r
-        })();
-        // Past this point every answer came from the staged folder (phase Ready) and carried Connection: close: a kept-alive socket would keep the mount busy and stall its unmount.
-        if res.is_err() || proj.as_ref().map_or(false, |p| matches!(*p.phase.lock().unwrap(), Phase::Ready(_))) { return; }
+    let refuse = |w: &mut TcpStream, code: u16, reason: &str| { let _ = send(w, code, reason, "text/plain", &[], b"", false); };
+    // Nothing is read for long, allocated or looked up before the secret is proven: a peer without it gets a few seconds and one 401.
+    let _ = t.set_read_timeout(Some(guard::PRE_AUTH_TIMEOUT));
+    let head = match guard::read_head(&mut r) {
+        Ok(h) => h,
+        Err(guard::HeadError::TooLarge(431)) => return refuse(&mut w, 431, "Request Header Fields Too Large"),
+        Err(guard::HeadError::TooLarge(code)) => return refuse(&mut w, code, "Bad Request"),
+        Err(_) => return,
+    };
+    if !guard::authorized(head.auth.as_deref(), &sh.secret) {
+        let _ = send(&mut w, 401, "Unauthorized", "text/plain", &[("WWW-Authenticate", "Basic realm=\"devcloud\"".into())], b"", head.method == "HEAD");
+        return;
     }
+    let _ = t.set_read_timeout(Some(Duration::from_secs(600)));
+    if head.len > guard::MAX_BODY { return refuse(&mut w, 413, "Payload Too Large"); }
+    let mut body = vec![0u8; head.len as usize];
+    if r.read_exact(&mut body).is_err() { return; }
+    let (method, depth, len) = (head.method, head.depth, head.len);
+    let path = guard::unpct(head.target.split('?').next().unwrap_or("/"));
+    let mut parts = path.trim_start_matches('/').splitn(2, '/');
+    let (name, rel) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").trim_end_matches('/').to_string());
+    let safe = guard::safe_rel(&rel);
+    let proj = sh.projects.lock().unwrap().get(&name).cloned();
+    trace(format!("req {method} {path} depth={depth} len={len}"));
+    let _ = (|| -> std::io::Result<()> {
+        if method == "OPTIONS" { return send(&mut w, 200, "OK", "text/plain", &[("DAV", "1".into()), ("Allow", "OPTIONS, PROPFIND, GET, HEAD".into())], b"", false); }
+        let Some(p) = proj.clone() else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
+        *p.last.lock().unwrap() = std::time::Instant::now();
+        if !["PROPFIND", "GET", "HEAD"].contains(&method.as_str()) { return send(&mut w, 405, "Method Not Allowed", "text/plain", &[], b"", false); }
+        // a bad path is refused before anything can start a restore
+        let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
+        let ready = p.phase.lock().unwrap().clone();
+        // Stub root metadata, volume probes: answered without restoring.
+        if matches!(ready, Phase::Stub | Phase::Failed) {
+            if method == "PROPFIND" && rel.is_empty() && depth == "0" { return propfind(&mut w, &path, &[(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok(), true)]); }
+            if rel.split('/').next().map_or(false, is_probe) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
+        }
+        let staged = match wait_ready(&sh, &name, &p) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
+        let real = staged.join(&safe);
+        trace(format!("serving {}", real.display()));
+        let Ok(m) = std::fs::symlink_metadata(&real) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
+        if method == "PROPFIND" {
+            let mut ents = vec![(path.clone(), Some(m.clone()), m.is_dir())];
+            if depth != "0" && m.is_dir() {
+                let mut v: Vec<_> = std::fs::read_dir(&real)?.flatten().collect();
+                v.sort_by_key(|e| e.file_name());
+                for e in v { if let Ok(em) = std::fs::symlink_metadata(e.path()) { let isd = em.is_dir(); ents.push((format!("{}/{}", path.trim_end_matches('/'), e.file_name().to_string_lossy()), Some(em), isd)); } }
+            }
+            return propfind(&mut w, &path, &ents);
+        }
+        if !guard::inside(&staged, &real) { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); }
+        // streamed from the opened file (checked by `inside` above): a large file is never held in memory whole
+        let Some((mut f, len)) = std::fs::File::open(&real).ok().and_then(|f| { let md = f.metadata().ok()?; md.is_file().then(|| (f, md.len())) }) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
+        write!(w, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nContent-Type: application/octet-stream\r\nLast-Modified: {}\r\nConnection: close\r\n\r\n", http_date(m.mtime()))?;
+        let r = if method == "HEAD" { w.flush() } else { std::io::copy(&mut (&mut f).take(len), &mut w).and_then(|_| w.flush()) };
+        *p.last.lock().unwrap() = std::time::Instant::now();
+        r
+    })();
 }
-
-fn close_hdr(close: bool) -> Vec<(&'static str, String)> { if close { vec![("Connection", "close".into())] } else { vec![] } }
 
 /// umount that cannot wedge the caller: a mount stuck in a dead server is killed after `secs` instead of hanging this thread in U state.
 fn umount(dir: &Path, force: bool, secs: u64) -> bool {
@@ -273,7 +268,7 @@ fn wait_ready(sh: &Arc<Shared>, name: &str, p: &Arc<Project>) -> Option<PathBuf>
     }
 }
 
-fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Metadata>, bool)], close: bool) -> std::io::Result<()> {
+fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Metadata>, bool)]) -> std::io::Result<()> {
     let mut o = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\">");
     for (href, m, d) in ents {
         let (mt, ct, sz) = m.as_ref().map_or((0, 0, 0), |m| (m.mtime(), m.ctime(), m.len()));
@@ -281,7 +276,7 @@ fn propfind(w: &mut TcpStream, _path: &str, ents: &[(String, Option<std::fs::Met
         o += &format!("<D:response><D:href>{}</D:href><D:propstat><D:prop><D:resourcetype>{}</D:resourcetype><D:getcontentlength>{}</D:getcontentlength><D:getlastmodified>{}</D:getlastmodified><D:creationdate>{}</D:creationdate></D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>", xml(&href), if *d { "<D:collection/>" } else { "" }, if *d { 0 } else { sz }, http_date(mt), iso(ct));
     }
     o += "</D:multistatus>";
-    send(w, 207, "Multi-Status", "text/xml; charset=utf-8", &close_hdr(close), o.as_bytes(), false)
+    send(w, 207, "Multi-Status", "text/xml; charset=utf-8", &[], o.as_bytes(), false)
 }
 
 #[cfg(test)]

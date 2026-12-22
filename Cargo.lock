@@ -846,7 +846,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "devcloud"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "devcloud-core",
  "gate-linux",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "devcloud-app"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "bytemuck",
  "devcloud",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "devcloud-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "hex",
  "rusqlite",
@@ -1376,7 +1376,7 @@ dependencies = [
 
 [[package]]
 name = "gate-linux"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "devcloud-core",
  "fuser",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "gate-macos"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "devcloud-core",
  "libc",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "gate-windows"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "devcloud-core",
  "windows 0.101.0",
