@@ -16,7 +16,8 @@ use crate::scan::{is_scanner, scanner_set};
 use crate::waiters::Waiters;
 use windows::{core::*, Win32::Foundation::{CloseHandle, HANDLE, NTSTATUS, STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE, STATUS_CLOUD_FILE_UNSUCCESSFUL}, Win32::Storage::CloudFilters::*, Win32::Storage::FileSystem::*};
 
-pub type HydrateFn = Arc<dyn Fn(&str) -> Result<bool> + Send + Sync>;
+/// Core::hydrate_by(project, what triggered it).
+pub type HydrateFn = Arc<dyn Fn(&str, &str) -> Result<bool> + Send + Sync>;
 
 /// OFFLINE | RECALL_ON_DATA_ACCESS: the file has no local bytes. Reading attributes does not trigger a fetch.
 const DEHYDRATED: u32 = 0x0040_1000;
@@ -79,6 +80,8 @@ fn split(norm: &str, root_norm: &str) -> Option<(String, String)> {
     let (p, rel) = orig.split_once('\\').unwrap_or((orig, ""));
     (!p.is_empty()).then(|| (p.to_string(), rel.replace('\\', "/")))
 }
+
+fn base_name(image: &str) -> &str { image.rsplit('\\').next().unwrap_or(image) }
 
 /// Who is calling: (is this process itself, image path).
 unsafe fn caller(i: &CF_CALLBACK_INFO) -> (bool, String) {
@@ -185,13 +188,14 @@ unsafe extern "system" fn on_fetch_data(info: *const CF_CALLBACK_INFO, params: *
     let norm = i.NormalizedPath.to_string().unwrap_or_default();
     trace(format!("fetch_data path={norm} image={img}"));
     let (Some((p, rel)), Some(h)) = (split(&norm, &sh.root_norm), sh.hydrate.get()) else { return refuse(STATUS_CLOUD_FILE_UNSUCCESSFUL) };
+    let why = format!("FETCH_DATA {rel} ({})", base_name(&img));
     let size = i.FileSize;
     let staged = devcloud_core::gate::staged_path(&sh.root.join(".devcloud-staging"), &p).join(&rel);
     let Some(id) = sh.waiters.enter(&p, Pending { req, what: What::Data { rel, size, offset, length } }) else {
         // the folder is being filled right now
         return send_file(req, &staged, size, offset, length);
     };
-    let res = h(&p);
+    let res = h(&p, &why);
     // The restore's activation answered this reader (and every other waiting one) already.
     if sh.waiters.take(&p, id).is_some() { refuse(failure(&res)); }
 }
@@ -205,7 +209,7 @@ unsafe fn on_change(info: *const CF_CALLBACK_INFO, what: What) {
     if own { return ack(req, &what, NTSTATUS(0)); }
     if is_scanner(&sh.scanners, &img) { return ack(req, &what, STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE); }
     let norm = i.NormalizedPath.to_string().unwrap_or_default();
-    let Some((p, _)) = split(&norm, &sh.root_norm) else { return ack(req, &what, NTSTATUS(0)) };
+    let Some((p, rel)) = split(&norm, &sh.root_norm) else { return ack(req, &what, NTSTATUS(0)) };
     let Some(h) = sh.hydrate.get() else { return ack(req, &what, STATUS_CLOUD_FILE_UNSUCCESSFUL) };
     trace(format!("change path={norm} image={img}"));
     // While the folder is being filled (the staging folder still exists) a change would hit a placeholder about to be replaced: the caller retries.
@@ -215,8 +219,9 @@ unsafe fn on_change(info: *const CF_CALLBACK_INFO, what: What) {
         return ack(req, &what, if filling { STATUS_CLOUD_FILE_UNSUCCESSFUL } else { NTSTATUS(0) });
     }
     let kind = if matches!(what, What::Delete) { What::Delete } else { What::Rename };
+    let why = format!("{} {rel} ({})", if matches!(kind, What::Delete) { "NOTIFY_DELETE" } else { "NOTIFY_RENAME" }, base_name(&img));
     let Some(id) = sh.waiters.enter(&p, Pending { req, what }) else { return ack(req, &kind, STATUS_CLOUD_FILE_UNSUCCESSFUL) };
-    let res = h(&p);
+    let res = h(&p, &why);
     if let Some(w) = sh.waiters.take(&p, id) { ack(req, &w.what, if res.is_ok() { NTSTATUS(0) } else { failure(&res) }); }
 }
 unsafe extern "system" fn on_delete(info: *const CF_CALLBACK_INFO, _p: *const CF_CALLBACK_PARAMETERS) { on_change(info, What::Delete) }

@@ -1,5 +1,5 @@
 #![cfg(unix)]
-use devcloud_core::{gate::{MarkerGate, OsTransparentGate}, safety, tree::Kind, Config, Core};
+use devcloud_core::{events::Event, gate::{MarkerGate, OsTransparentGate}, safety, tree::Kind, Config, Core};
 use std::{fs, os::unix::fs::symlink, path::Path, sync::Arc};
 
 fn setup() -> (tempfile::TempDir, Config) {
@@ -46,7 +46,10 @@ fn manifest_is_written_cached_backfilled_and_fails_closed_offline() {
     assert!(MarkerGate.is_stub(&p), "still evicted");
     fs::rename(t.path().join("away"), &cfg.remote_root).unwrap();
     let c = core(&cfg);
-    assert!(c.hydrate("p").unwrap());
+    let events = c.events.subscribe();
+    assert!(c.hydrate_with_trigger("p", Some("GET .git/HEAD")).unwrap());
+    let whys: Vec<_> = events.try_iter().filter_map(|e| match e { Event::ProjectStateChanged { state, trigger, .. } => Some((state, trigger)), _ => None }).collect();
+    assert_eq!(whys, [("HYDRATING".to_string(), Some("GET .git/HEAD".to_string())), ("LOCAL".to_string(), None)]);
     assert_eq!(fs::read_link(p.join("link")).unwrap(), Path::new(&long));
     assert!(p.join("empty").is_dir() && !p.join("fifo").exists());
     assert!(!c.mirror_if_dirty("p").unwrap(), "the restored tree has the archived fingerprint");

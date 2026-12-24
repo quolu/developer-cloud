@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// Restores one project (Core::hydrate). Bound after Core exists.
-pub type HydrateFn = Arc<dyn Fn(&str) -> Result<bool> + Send + Sync>;
+/// Core::hydrate_by(project, what triggered it).
+pub type HydrateFn = Arc<dyn Fn(&str, &str) -> Result<bool> + Send + Sync>;
 
 #[derive(Default)]
 struct Mount {
@@ -229,7 +230,7 @@ impl Gate {
         Ok(stub_attr(ino, e, m.uid(), m.gid()))
     }
     /// Block until the project is local. Scanner processes and this daemon itself get EAGAIN instead of triggering a restore.
-    fn ensure(&self, req: &Request) -> std::result::Result<(), i32> {
+    fn ensure(&self, req: &Request, op: &str, ino: u64, name: Option<&OsStr>) -> std::result::Result<(), i32> {
         if self.hydrated() { return Ok(()); }
         if is_self(req.pid()) { return Err(libc::EAGAIN); }
         let _g = self.mount.once.lock().unwrap();
@@ -239,7 +240,9 @@ impl Gate {
         let t15 = |s: &String| s.chars().take(15).collect::<String>();
         if w.iter().any(|n| !n.is_empty() && self.ignore.iter().any(|i| i == n || t15(i) == *n)) { return Err(libc::EAGAIN); }
         let h = self.hydrate.get().ok_or(libc::EIO)?;
-        match h(&self.project) {
+        let mut rel = self.rel(ino).unwrap_or_default();
+        if let Some(n) = name { rel.push(n); }
+        match h(&self.project, &format!("{op} {} ({})", rel.display(), if w[1].is_empty() { &w[0] } else { &w[1] })) {
             Ok(_) if self.hydrated() => Ok(()),
             Ok(_) => Err(libc::EIO),
             Err(Error::RemoteUnreachable(_)) => Err(libc::EHOSTUNREACH), // P1 contract: no hang off-LAN
@@ -328,7 +331,7 @@ impl Filesystem for Gate {
         match self.rel(ino).and_then(|r| self.real(&r)).map(std::fs::read_link) { Some(Ok(t)) => reply.data(t.as_os_str().as_bytes()), _ => reply.error(libc::EIO) }
     }
     fn open(&mut self, req: &Request, ino: u64, flags: i32, reply: ReplyOpen) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "open", ino, None) { return reply.error(e); }
         let Some(p) = self.rel(ino).and_then(|r| self.real(&r)) else { return reply.error(libc::EIO) };
         use std::os::unix::fs::OpenOptionsExt;
         let acc = flags & libc::O_ACCMODE;
@@ -349,7 +352,7 @@ impl Filesystem for Gate {
     }
     // Write side: the first access may be a write. It is applied to the staged folder (same inodes as after the swap), so nothing is lost.
     fn create(&mut self, req: &Request, parent: u64, name: &OsStr, mode: u32, umask: u32, flags: i32, reply: ReplyCreate) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "create", parent, Some(name)) { return reply.error(e); }
         let rel = self.rel(parent).unwrap_or_default().join(name);
         let Some(p) = self.real(&rel) else { return reply.error(libc::EIO) };
         use std::os::unix::fs::OpenOptionsExt;
@@ -365,7 +368,7 @@ impl Filesystem for Gate {
         match self.file(ino, fh, true).and_then(|f| f.write_all_at(data, off as u64)) { Ok(()) => reply.written(data.len() as u32), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     fn mkdir(&mut self, req: &Request, parent: u64, name: &OsStr, mode: u32, umask: u32, reply: ReplyEntry) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "mkdir", parent, Some(name)) { return reply.error(e); }
         let rel = self.rel(parent).unwrap_or_default().join(name);
         let Some(p) = self.real(&rel) else { return reply.error(libc::EIO) };
         use std::os::unix::fs::DirBuilderExt;
@@ -375,7 +378,7 @@ impl Filesystem for Gate {
         }
     }
     fn symlink(&mut self, req: &Request, parent: u64, name: &OsStr, target: &Path, reply: ReplyEntry) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "symlink", parent, Some(name)) { return reply.error(e); }
         let rel = self.rel(parent).unwrap_or_default().join(name);
         let Some(p) = self.real(&rel) else { return reply.error(libc::EIO) };
         match std::os::unix::fs::symlink(target, &p).and_then(|_| std::fs::symlink_metadata(&p)) {
@@ -384,23 +387,23 @@ impl Filesystem for Gate {
         }
     }
     fn unlink(&mut self, req: &Request, parent: u64, name: &OsStr, reply: ReplyEmpty) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "unlink", parent, Some(name)) { return reply.error(e); }
         let Some(p) = self.real(&self.rel(parent).unwrap_or_default().join(name)) else { return reply.error(libc::EIO) };
         match std::fs::remove_file(p) { Ok(()) => reply.ok(), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     fn rmdir(&mut self, req: &Request, parent: u64, name: &OsStr, reply: ReplyEmpty) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "rmdir", parent, Some(name)) { return reply.error(e); }
         let Some(p) = self.real(&self.rel(parent).unwrap_or_default().join(name)) else { return reply.error(libc::EIO) };
         match std::fs::remove_dir(p) { Ok(()) => reply.ok(), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     fn rename(&mut self, req: &Request, parent: u64, name: &OsStr, newparent: u64, newname: &OsStr, _flags: u32, reply: ReplyEmpty) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "rename", parent, Some(name)) { return reply.error(e); }
         let (a, b) = (self.real(&self.rel(parent).unwrap_or_default().join(name)), self.real(&self.rel(newparent).unwrap_or_default().join(newname)));
         let (Some(a), Some(b)) = (a, b) else { return reply.error(libc::EIO) };
         match std::fs::rename(a, b) { Ok(()) => reply.ok(), Err(e) => reply.error(e.raw_os_error().unwrap_or(libc::EIO)) }
     }
     fn setattr(&mut self, req: &Request, ino: u64, mode: Option<u32>, _uid: Option<u32>, _gid: Option<u32>, size: Option<u64>, atime: Option<TimeOrNow>, mtime: Option<TimeOrNow>, _ctime: Option<std::time::SystemTime>, _fh: Option<u64>, _crtime: Option<std::time::SystemTime>, _chg: Option<std::time::SystemTime>, _bkup: Option<std::time::SystemTime>, _flags: Option<u32>, reply: ReplyAttr) {
-        if let Err(e) = self.ensure(req) { return reply.error(e); }
+        if let Err(e) = self.ensure(req, "setattr", ino, None) { return reply.error(e); }
         let Some(p) = self.rel(ino).and_then(|r| self.real(&r)) else { return reply.error(libc::EIO) };
         let res = (|| -> std::io::Result<std::fs::Metadata> {
             use std::os::unix::fs::PermissionsExt;
