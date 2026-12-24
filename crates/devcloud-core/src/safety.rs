@@ -110,6 +110,36 @@ pub fn open_handles(dir: &Path) -> std::io::Result<Vec<u32>> {
     Ok(out)
 }
 
+/// Does a process of this user have its cwd at or inside `canon_dir`? The path is compared component by component and never touched: it
+/// may be a live stub mount. Nothing is remembered between calls. A process list that cannot be read answers yes, so the user is never locked out.
+#[cfg(target_os = "macos")]
+pub fn has_cwd_in(canon_dir: &Path) -> bool {
+    use std::ffi::{c_int, c_void, CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+    extern "C" {
+        fn proc_listpids(kind: u32, typeinfo: u32, buf: *mut c_void, size: c_int) -> c_int; // returns bytes, not PIDs
+        fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buf: *mut c_void, size: c_int) -> c_int;
+    }
+    const PROC_UID_ONLY: u32 = 4;
+    const PROC_PIDVNODEPATHINFO: c_int = 9;
+    const VIP: usize = 152 + 1024; // vnode_info (152 bytes) + char path[1024], cwd first
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let uid = unsafe { libc::geteuid() };
+    let size = unsafe { proc_listpids(PROC_UID_ONLY, uid, std::ptr::null_mut(), 0) };
+    if size <= 0 { return true; }
+    let mut pids = vec![0 as c_int; size as usize / 4 + 64];
+    let got = unsafe { proc_listpids(PROC_UID_ONLY, uid, pids.as_mut_ptr().cast(), (pids.len() * 4) as c_int) };
+    if got <= 0 { return true; }
+    pids.truncate(got as usize / 4);
+    let me = std::process::id();
+    let mut b = vec![0u8; 2 * VIP];
+    pids.into_iter().filter(|p| *p > 0 && *p as u32 != me).any(|pid| {
+        let n = unsafe { proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, b.as_mut_ptr().cast(), b.len() as c_int) };
+        n as usize == b.len() && CStr::from_bytes_until_nul(&b[152..VIP]).is_ok_and(|c| !c.is_empty() && Path::new(OsStr::from_bytes(c.to_bytes())).starts_with(canon_dir))
+    })
+}
+
 /// Other unix (BSDs): lsof from the base system.
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 pub fn open_handles(dir: &Path) -> std::io::Result<Vec<u32>> {
@@ -183,11 +213,14 @@ mod mac_tests {
         fs::create_dir_all(&d).unwrap();
         fs::write(d.join("f"), "x").unwrap();
         assert!(open_handles(&d).unwrap().is_empty());
+        let canon = fs::canonicalize(&d).unwrap();
+        assert!(!has_cwd_in(&canon));
         let mut cwd = Command::new("sleep").arg("30").current_dir(&d).stdout(Stdio::null()).spawn().unwrap();
         let mut fd = Command::new("sh").args(["-c", "exec 3<f; exec sleep 30"]).current_dir(t.path().join("p")).spawn().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(300));
         let hits = open_handles(&d).unwrap();
         assert!(hits.contains(&cwd.id()), "cwd inside must read as busy");
+        assert!(has_cwd_in(&canon) && !has_cwd_in(&canon.with_file_name("p2")));
         cwd.kill().unwrap(); cwd.wait().unwrap();
         assert!(hits.contains(&fd.id()) || open_handles(&d).unwrap().contains(&fd.id()), "open fd must read as busy");
         fd.kill().unwrap(); fd.wait().unwrap();

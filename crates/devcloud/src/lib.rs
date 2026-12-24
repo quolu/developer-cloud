@@ -14,17 +14,17 @@ pub fn start_engine(cfg: Config, config_path: PathBuf, has_window: bool) -> Resu
         let mut scanners: Vec<String> = ["localsearch-3", "localsearch", "localsearch-extractor-3", "tracker-miner-fs-3", "tracker-extract-3", "baloo_file", "baloo_file_extractor", "gvfs-udisks2-volume-monitor", "gvfsd-trash", "gvfsd-metadata"].map(String::from).into();
         scanners.extend(cfg.scanner_images.iter().cloned());
         let g = gate_linux::LinuxGate::new(&cfg.developer_root, scanners);
-        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p| c.hydrate(p)), Arc::new(move |p| t.tree(p))) }))
+        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p, why| c.hydrate_with_trigger(p, Some(why))), Arc::new(move |p| t.tree(p))) }))
     };
     #[cfg(windows)]
     let (core, bind): (Arc<Core>, Box<dyn Fn(Arc<Core>)>) = {
         let g = gate_windows::WindowsGate::start(&cfg.developer_root, &cfg.scanner_images)?;
-        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p| c.hydrate(p)), Arc::new(move |p| t.tree(p))) }))
+        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p, why| c.hydrate_with_trigger(p, Some(why))), Arc::new(move |p| t.tree(p))) }))
     };
     #[cfg(target_os = "macos")]
     let (core, bind): (Arc<Core>, Box<dyn Fn(Arc<Core>)>) = {
         let g = gate_macos::MacGate::start(&cfg.developer_root)?;
-        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p| c.hydrate(p)), Arc::new(move |p| t.tree(p))) }))
+        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p, why| c.hydrate_with_trigger(p, Some(why))), Arc::new(move |p| t.tree(p))) }))
     };
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let (core, bind): (Arc<Core>, Box<dyn Fn(Arc<Core>)>) = (Arc::new(Core::new(cfg, Arc::new(MarkerGate))?), Box::new(|_| {}));

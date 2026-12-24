@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.2
+- macOS: background Git scanners (Xcode, IDE language servers) no longer restore evicted repositories. Reading `.git` restores only while some process of yours has its working directory in the project (`cd repo && git status`, `git -C repo`); opening any other file restores as before.
+- All systems: the log line of a restore says what triggered it.
+
 ## 2.1.1
 - Evicted folders stay evicted when they are only listed or inspected. All three systems now answer folder listings and file metadata from a local tree manifest; reading a file, or changing something inside (Linux, Windows), restores the folder. A manifest missing from an earlier version is built from the archive once; while the share is away and no manifest exists, listing fails instead of restoring.
 - macOS: the stub volumes tell Spotlight not to index them.

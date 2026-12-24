@@ -227,7 +227,10 @@ fn state_word(s: &str) -> String {
 /// One readable log line as (local time, event in the current language).
 fn log_parts(e: &LogEntry) -> (String, String) {
     let what = match &e.event {
-        Event::ProjectStateChanged { project, state } => tf("log.state_changed", &[("project", project), ("state", &state_word(state))]),
+        Event::ProjectStateChanged { project, state, trigger } => {
+            let line = tf("log.state_changed", &[("project", project), ("state", &state_word(state))]);
+            match trigger { Some(tr) => format!("{line} ({tr})"), None => line }
+        }
         Event::Error { project, message, code } if code == "recovered" => tf("log.recovered", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_changed" => tf("log.recovered_changed", &[("project", project), ("folder", message)]),
         Event::Error { project, message, code } if code == "recovered_partial" => tf("log.recovered_partial", &[("project", project), ("folder", message)]),
@@ -953,6 +956,11 @@ fn logs(ui: &mut egui::Ui, st: &mut UiState, be: &dyn Backend) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_log_line_names_what_triggered_the_restore() {
+        let line = |trigger: Option<&str>| super::log_parts(&super::LogEntry { ts: 0, event: super::Event::ProjectStateChanged { project: "alpha".into(), state: "HYDRATING".into(), trigger: trigger.map(Into::into) } }).1;
+        assert_eq!(line(Some("GET .git/HEAD")), format!("{} (GET .git/HEAD)", line(None)));
+    }
     use super::*;
     use devcloud_core::core::ProjectInfo;
     use egui_software_backend::{BufferMutRef, ColorFieldOrder, EguiSoftwareRender};
@@ -964,7 +972,7 @@ mod tests {
         fn configured(&self) -> bool { self.configured }
         fn snapshot(&self) -> Option<Snapshot> { self.snap.clone() }
         fn config(&self) -> Option<Config> { self.cfg.clone() }
-        fn logs(&self) -> Vec<LogEntry> { vec![LogEntry { ts: 1_797_575_470, event: Event::ProjectStateChanged { project: "alpha".into(), state: "EVICTED".into() } }] }
+        fn logs(&self) -> Vec<LogEntry> { vec![LogEntry { ts: 1_797_575_470, event: Event::ProjectStateChanged { project: "alpha".into(), state: "EVICTED".into(), trigger: None } }] }
         fn startup_error(&self) -> Option<(String, String)> { None }
         fn request(&self, label: &str, req: Request) { self.sent.borrow_mut().push(format!("{label}:{req:?}")); }
         fn probe(&self, _c: Config) { self.sent.borrow_mut().push("probe".into()); }

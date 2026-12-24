@@ -1,5 +1,5 @@
 use crate::{guard, meta};
-use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, tree::TreeFn, Error, Result};
+use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, safety, tree::TreeFn, Error, Result};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::{BufReader, Read, Write};
@@ -11,16 +11,21 @@ use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-pub type HydrateFn = Arc<dyn Fn(&str) -> Result<bool> + Send + Sync>;
+/// Core::hydrate_by(project, what triggered it).
+pub type HydrateFn = Arc<dyn Fn(&str, &str) -> Result<bool> + Send + Sync>;
 
 #[derive(Clone, PartialEq)]
 enum Phase { Stub, Working, Ready(PathBuf), Failed }
 
-struct Project { dir: PathBuf, phase: Mutex<Phase>, cv: Condvar, last: Mutex<std::time::Instant> }
+/// `canon_dir`: the folder's real path, resolved before anything was mounted on it.
+struct Project { dir: PathBuf, canon_dir: PathBuf, phase: Mutex<Phase>, cv: Condvar, last: Mutex<std::time::Instant> }
 /// `secret`: this run's HTTP Basic password (guard::new_secret); a request without it gets 401 before anything is looked up or restored.
-struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, tree: OnceLock<TreeFn>, secret: String }
+struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, tree: OnceLock<TreeFn>, secret: String, gets: ConnLimit }
 
-pub struct MacGate { shared: Arc<Shared>, port: u16 }
+pub struct MacGate { shared: Arc<Shared>, port: u16, root: Option<PathBuf> }
+
+/// GETs that may block (process scan, restore) at once: the other connections stay free for the PROPFIND/HEAD a scan or restore can set off itself.
+const MAX_GETS: usize = 48;
 
 fn trace(s: String) { if std::env::var_os("DEVCLOUD_TRACE").is_some() { let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap(); eprintln!("[trace {}.{:03}] {s}", t.as_secs() % 1000, t.subsec_millis()); } }
 fn io(e: std::io::Error) -> Error { Error::Io(e) }
@@ -34,11 +39,12 @@ impl MacGate {
             if libc::getrlimit(libc::RLIMIT_NOFILE, &mut r) == 0 { r.rlim_cur = r.rlim_max.min(10240); libc::setrlimit(libc::RLIMIT_NOFILE, &r); }
         }
         sweep_stale_mounts(root);
+        let canon = std::fs::canonicalize(root).ok(); // once, before any stub is mounted
         let secret = guard::new_secret().map_err(io)?; // kept in this process only: it reaches mount_webdav over a pty, see install_stub
         let l = TcpListener::bind("127.0.0.1:0").map_err(io)?;
         let port = l.local_addr().map_err(io)?.port();
         trace(format!("http server on 127.0.0.1:{port}"));
-        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), secret });
+        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), secret, gets: ConnLimit::default() });
         let s = shared.clone();
         let limit = ConnLimit::default();
         std::thread::spawn(move || for c in l.incoming().flatten() {
@@ -46,7 +52,7 @@ impl MacGate {
             let s = s.clone();
             std::thread::spawn(move || { let _slot = slot; serve_conn(c, s) });
         });
-        Ok(Arc::new(Self { shared, port }))
+        Ok(Arc::new(Self { shared, port, root: canon }))
     }
     pub fn bind(&self, f: HydrateFn, t: TreeFn) { let _ = self.shared.hydrate.set(f); let _ = self.shared.tree.set(t); }
 }
@@ -84,7 +90,9 @@ impl OsTransparentGate for MacGate {
     fn install_stub(&self, dir: &Path) -> Result<()> {
         std::fs::create_dir_all(dir).map_err(io)?;
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        let p = Arc::new(Project { dir: dir.to_path_buf(), phase: Mutex::new(Phase::Stub), cv: Condvar::new(), last: Mutex::new(std::time::Instant::now()) });
+        // the parent is never a stub, so this resolves nothing that is mounted
+        let parent = self.root.clone().or_else(|| dir.parent()?.canonicalize().ok()).unwrap_or_else(|| dir.parent().unwrap_or(Path::new("/")).to_path_buf());
+        let p = Arc::new(Project { dir: dir.to_path_buf(), canon_dir: parent.join(&name), phase: Mutex::new(Phase::Stub), cv: Condvar::new(), last: Mutex::new(std::time::Instant::now()) });
         self.shared.projects.lock().unwrap().insert(name.clone(), p);
         let url = format!("http://127.0.0.1:{}/{}/", self.port, pct(&name));
         // mount_webdav -i asks for the user name and password on its tty: they go in over a pty (`script`), each only at its prompt, so the secret is never in argv, the URL,
@@ -203,10 +211,16 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
         // a bad path is refused before anything can start a restore
         let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
         let ready = p.phase.lock().unwrap().clone();
+        let _get = if method == "GET" && !matches!(ready, Phase::Ready(_)) && !meta::OPT_OUT.contains(&rel.as_str()) {
+            let Some(slot) = sh.gets.try_acquire(MAX_GETS) else { return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"busy", false) };
+            Some(slot)
+        } else { None };
         // Until the folder is restored, listing and metadata come from the tree manifest; only reading a file's bytes restores.
         if !matches!(ready, Phase::Ready(_)) {
             let tree = || sh.tree.get().ok_or_else(|| Error::State("no tree bound".into())).and_then(|t| t(&name));
-            match meta::answer(&method, &depth, &safe.to_string_lossy(), tree) {
+            // a restore already under way takes every reader
+            let has_cwd = || ready == Phase::Working || safety::has_cwd_in(&p.canon_dir);
+            match meta::answer(&method, &depth, &safe.to_string_lossy(), tree, has_cwd) {
                 meta::Answer::Restore => {}
                 meta::Answer::Root => return propfind(&mut w, &[stat_res(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok().as_ref(), true)]),
                 meta::Answer::List(items) => {
@@ -222,7 +236,7 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
                 meta::Answer::Unavailable => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"", method == "HEAD"),
             }
         }
-        let staged = match wait_ready(&sh, &name, &p) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
+        let staged = match wait_ready(&sh, &name, &p, &format!("{method} {}", safe.to_string_lossy())) { Some(s) => s, None => return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"restore failed", method == "HEAD") };
         let real = staged.join(&safe);
         trace(format!("serving {}", real.display()));
         let Ok(m) = std::fs::symlink_metadata(&real) else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
@@ -257,14 +271,14 @@ fn umount(dir: &Path, force: bool, secs: u64) -> bool {
 }
 
 /// First real access: start the restore on a worker (once), then wait for the staged folder. None = restore failed (stub stays).
-fn wait_ready(sh: &Arc<Shared>, name: &str, p: &Arc<Project>) -> Option<PathBuf> {
+fn wait_ready(sh: &Arc<Shared>, name: &str, p: &Arc<Project>, why: &str) -> Option<PathBuf> {
     let mut g = p.phase.lock().unwrap();
     if *g == Phase::Stub || *g == Phase::Failed {
         *g = Phase::Working;
-        let (sh2, p2, n) = (sh.clone(), p.clone(), name.to_string());
+        let (sh2, p2, n, why) = (sh.clone(), p.clone(), name.to_string(), why.to_string());
         std::thread::spawn(move || {
-            trace(format!("restore start {n}"));
-            let r = sh2.hydrate.get().map(|h| h(&n));
+            trace(format!("restore start {n} ({why})"));
+            let r = sh2.hydrate.get().map(|h| h(&n, &why));
             // Ok: activate() already published Ready. Err: back to a retryable stub.
             if !matches!(r, Some(Ok(_))) { trace(format!("restore failed {n}: {:?}", r.map(|x| x.err().map(|e| e.to_string())))); *p2.phase.lock().unwrap() = Phase::Failed; p2.cv.notify_all(); }
         });

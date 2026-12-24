@@ -17,6 +17,12 @@ fn probe_file(rel: &str) -> bool {
     name == ".DS_Store" || name.starts_with("._") || (!rel.contains('/') && is_probe(rel))
 }
 
+/// The repository data a background Git scanner reads. `.git/worktrees` is left out: a linked worktree reads it to restore its base repository.
+fn is_shielded_git(p: &str) -> bool {
+    let mut c = p.split('/');
+    c.next().is_some_and(|f| f.eq_ignore_ascii_case(".git")) && !(c.next().is_some_and(|n| n.eq_ignore_ascii_case("worktrees")) && c.next().is_some())
+}
+
 /// One resource; `name` None = the requested path itself.
 #[derive(Debug, PartialEq)]
 pub struct Item { pub name: Option<String>, pub dir: bool, pub size: u64, pub mtime: u64 }
@@ -44,7 +50,8 @@ fn item(name: Option<String>, e: Option<&Entry>) -> Item {
 }
 
 /// `method` is PROPFIND, HEAD or GET; `rel` is the checked path inside the project ("" = its root). `Depth: infinity` is answered as 1.
-pub fn answer(method: &str, depth: &str, rel: &str, tree: impl FnOnce() -> Result<Arc<IndexedTree>>) -> Answer {
+/// `has_cwd`: some process has its cwd in the project. WebDAV names no caller, so this is what tells `cd repo && git ..` from a background scanner.
+pub fn answer(method: &str, depth: &str, rel: &str, tree: impl FnOnce() -> Result<Arc<IndexedTree>>, has_cwd: impl FnOnce() -> bool) -> Answer {
     if OPT_OUT.contains(&rel) {
         return if method == "PROPFIND" { Answer::List(vec![item(None, None)]) } else { Answer::Empty };
     }
@@ -53,7 +60,7 @@ pub fn answer(method: &str, depth: &str, rel: &str, tree: impl FnOnce() -> Resul
     let Ok(t) = tree() else { return if probe { Answer::NotFound } else { Answer::Unavailable } };
     let Some(e) = t.resolve(rel) else { return Answer::NotFound };
     match method {
-        "GET" => if e.kind == Kind::Dir || probe_file(rel) { Answer::NotFound } else { Answer::Restore },
+        "GET" => if e.kind == Kind::Dir || probe_file(rel) || ((is_shielded_git(rel) || is_shielded_git(&e.rel_path)) && !has_cwd()) { Answer::NotFound } else { Answer::Restore },
         "HEAD" => Answer::Head(item(None, Some(e))),
         _ => {
             let mut list = vec![item(None, Some(e))];
@@ -79,31 +86,51 @@ mod tests {
         let e = |p: &str, kind, size, target: Option<&str>| Entry { rel_path: p.into(), kind, size, mtime: 9, mode: 0, target: target.map(Into::into) };
         Ok(Arc::new(IndexedTree::new(vec![e("src/a.txt", Kind::File, 5, None), e(".DS_Store", Kind::File, 3, None), e("link", Kind::Symlink, 0, Some("src/a.txt")), e("Contents/x", Kind::File, 1, None)])))
     }
+    fn idle() -> bool { false }
     fn away() -> Result<Arc<IndexedTree>> { Err(Error::RemoteUnreachable("off".into())) }
 
     #[test]
     fn spotlight_opt_out_exists_on_all_four_paths() {
         for n in OPT_OUT {
-            assert!(matches!(answer("PROPFIND", "0", n, away), Answer::List(l) if l[0] == Item { name: None, dir: false, size: 0, mtime: 0 }));
-            assert_eq!(answer("HEAD", "0", n, away), Answer::Empty);
-            assert_eq!(answer("GET", "0", n, away), Answer::Empty);
-            let Answer::List(l) = answer("PROPFIND", "1", "", tree) else { panic!() };
+            assert!(matches!(answer("PROPFIND", "0", n, away, idle), Answer::List(l) if l[0] == Item { name: None, dir: false, size: 0, mtime: 0 }));
+            assert_eq!(answer("HEAD", "0", n, away, idle), Answer::Empty);
+            assert_eq!(answer("GET", "0", n, away, idle), Answer::Empty);
+            let Answer::List(l) = answer("PROPFIND", "1", "", tree, idle) else { panic!() };
             assert!(l.iter().any(|i| i.name.as_deref() == Some(n) && !i.dir && i.size == 0));
         }
     }
 
     #[test]
     fn listing_and_metadata_never_restore_only_a_file_read_does() {
-        assert_eq!(answer("PROPFIND", "0", "", away), Answer::Root);
-        let Answer::List(l) = answer("PROPFIND", "infinity", "", tree) else { panic!() };
+        assert_eq!(answer("PROPFIND", "0", "", away, idle), Answer::Root);
+        let Answer::List(l) = answer("PROPFIND", "infinity", "", tree, idle) else { panic!() };
         assert_eq!(l.iter().filter_map(|i| i.name.as_deref()).collect::<Vec<_>>(), [".DS_Store", "Contents", "link", "src", OPT_OUT[0], OPT_OUT[1]]);
         assert_eq!(l.iter().find(|i| i.name.as_deref() == Some("link")).unwrap().size, 5);
-        assert_eq!(answer("HEAD", "0", "link", tree), Answer::Head(Item { name: None, dir: false, size: 5, mtime: 9 }));
-        for missing in ["nope", "src/nope", "._src", ".Spotlight-V100"] { for m in ["PROPFIND", "HEAD", "GET"] { assert_eq!(answer(m, "1", missing, tree), Answer::NotFound, "{m} {missing}"); } }
-        for no_bytes in ["", "src", ".DS_Store"] { assert_eq!(answer("GET", "0", no_bytes, tree), Answer::NotFound, "{no_bytes}"); }
-        for read in ["src/a.txt", "link", "Contents/x"] { assert_eq!(answer("GET", "0", read, tree), Answer::Restore, "{read}"); }
-        assert_eq!(answer("PROPFIND", "1", "src", away), Answer::Unavailable);
-        assert_eq!(answer("GET", "0", "src/a.txt", away), Answer::Unavailable);
-        assert_eq!(answer("GET", "0", "._x", away), Answer::NotFound);
+        assert_eq!(answer("HEAD", "0", "link", tree, idle), Answer::Head(Item { name: None, dir: false, size: 5, mtime: 9 }));
+        for missing in ["nope", "src/nope", "._src", ".Spotlight-V100"] { for m in ["PROPFIND", "HEAD", "GET"] { assert_eq!(answer(m, "1", missing, tree, idle), Answer::NotFound, "{m} {missing}"); } }
+        for no_bytes in ["", "src", ".DS_Store"] { assert_eq!(answer("GET", "0", no_bytes, tree, idle), Answer::NotFound, "{no_bytes}"); }
+        for read in ["src/a.txt", "link", "Contents/x"] { assert_eq!(answer("GET", "0", read, tree, idle), Answer::Restore, "{read}"); }
+        assert_eq!(answer("PROPFIND", "1", "src", away, idle), Answer::Unavailable);
+        assert_eq!(answer("GET", "0", "src/a.txt", away, idle), Answer::Unavailable);
+        assert_eq!(answer("GET", "0", "._x", away, idle), Answer::NotFound);
+    }
+
+    #[test]
+    fn git_data_is_read_only_by_a_process_working_in_the_project() {
+        let repo = || {
+            let e = |p: &str| Entry { rel_path: p.into(), kind: Kind::File, size: 1, mtime: 1, mode: 0, target: None };
+            Ok(Arc::new(IndexedTree::new(vec![e(".git/HEAD"), e(".git/config"), e(".git/worktrees/w/commondir"), e(".gitignore"), e(".gitattributes"), e(".gitmodules"), e(".github/workflows/ci.yml"), e("README.md"), e("sub/.git"), e(".GIT/config"),
+                Entry { rel_path: "head".into(), kind: Kind::Symlink, size: 0, mtime: 1, mode: 0, target: Some(".git/HEAD".into()) }])))
+        };
+        for rel in [".git/HEAD", ".git/config", ".GIT/config", "head"] {
+            assert_eq!(answer("GET", "0", rel, repo, idle), Answer::NotFound, "{rel}");
+            assert_eq!(answer("GET", "0", rel, repo, || true), Answer::Restore, "{rel}");
+            assert!(matches!(answer("HEAD", "0", rel, repo, idle), Answer::Head(_)), "metadata is not shielded");
+        }
+        for rel in [".git/worktrees/w/commondir", ".gitignore", ".gitattributes", ".gitmodules", ".github/workflows/ci.yml", "README.md", "sub/.git"] { assert_eq!(answer("GET", "0", rel, repo, idle), Answer::Restore, "{rel}"); }
+        // a linked worktree's gitfile
+        let linked = || Ok(Arc::new(IndexedTree::new(vec![Entry { rel_path: ".git".into(), kind: Kind::File, size: 74, mtime: 1, mode: 0, target: None }])));
+        assert_eq!(answer("GET", "0", ".git", linked, idle), Answer::NotFound);
+        assert_eq!(answer("GET", "0", ".git", linked, || true), Answer::Restore);
     }
 }

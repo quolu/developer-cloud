@@ -186,10 +186,12 @@ impl Core {
         Ok(())
     }
 
-    fn set_state(&self, project: &str, s: State) -> Result<()> {
+    fn set_state(&self, project: &str, s: State) -> Result<()> { self.set_state_by(project, s, None) }
+
+    fn set_state_by(&self, project: &str, s: State, trigger: Option<&str>) -> Result<()> {
         self.db().set_state(project, s)?;
         if s == State::Local { self.drop_tree(project); }
-        self.events.emit(Event::ProjectStateChanged { project: project.into(), state: s.as_str().into() });
+        self.events.emit(Event::ProjectStateChanged { project: project.into(), state: s.as_str().into(), trigger: trigger.map(Into::into) });
         Ok(())
     }
 
@@ -483,14 +485,17 @@ impl Core {
     }
 
     /// Block until the whole folder is native and local. Returns true if this call did the restore.
-    pub fn hydrate(&self, project: &str) -> Result<bool> {
+    pub fn hydrate(&self, project: &str) -> Result<bool> { self.hydrate_with_trigger(project, None) }
+
+    /// Same, recording what asked for it (operation and path) in the log.
+    pub fn hydrate_with_trigger(&self, project: &str, trigger: Option<&str>) -> Result<bool> {
         let seen = self.hydrations.lock().unwrap().get(project).map_or(0, |h| h.0);
         let _f = self.flight(project)?; // concurrent callers wait here, then see LOCAL below
         // An attempt finished while this caller waited: if it failed, this caller gets that failure. Every parked caller starting its own full extract kept a failing restore alive for ever.
         if let Some((n, Some((msg, unreachable)))) = self.hydrations.lock().unwrap().get(project).cloned() {
             if n > seen { return Err(if unreachable { Error::RemoteUnreachable(msg) } else { Error::State(msg) }); }
         }
-        let r = self.hydrate_locked(project);
+        let r = self.hydrate_locked(project, trigger);
         let mut h = self.hydrations.lock().unwrap();
         let e = h.entry(project.to_string()).or_insert((0, None));
         e.0 += 1;
@@ -498,7 +503,7 @@ impl Core {
         r
     }
 
-    fn hydrate_locked(&self, project: &str) -> Result<bool> {
+    fn hydrate_locked(&self, project: &str, trigger: Option<&str>) -> Result<bool> {
         let dir = self.cfg.project_dir(project);
         let row = self.row(project)?;
         if row.state == State::Local && self.gate.activation_pending(&dir) { self.db().touch(project, now())?; return Ok(false); } // already restored; the gate swaps it in by itself
@@ -510,12 +515,12 @@ impl Core {
         // Asked last, and only of a folder that is no stub: the walk must never run over a live placeholder stub.
         let partial_possible = || self.gate.fills_in_place() && archive::fingerprint(&dir).map(|f| f.0 != row.fingerprint).unwrap_or(true);
         if row.state != State::Local && self.gate.is_attached(&dir) != Some(true) && !self.gate.is_stub(&dir) && dir.is_dir() && !dir_is_empty(&dir) && !partial_possible() {
-            self.set_state(project, State::Local)?;
+            self.set_state_by(project, State::Local, trigger)?;
             self.db().touch(project, now())?;
             return Ok(false);
         }
         self.remote_up()?;
-        self.set_state(project, State::Hydrating)?;
+        self.set_state_by(project, State::Hydrating, trigger)?;
         let staged = staged_path(&self.cfg.staging_dir(), project);
         let res = (|| -> Result<(Meta, String)> {
             fs::create_dir_all(self.cfg.staging_dir())?;

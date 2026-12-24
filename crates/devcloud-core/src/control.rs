@@ -168,7 +168,7 @@ impl Engine {
                 Response::from(c.unpin(&project))
             }
             Request::EvictNow { project } => Response::from(c.evict_at(&project, u64::MAX / 2)),
-            Request::HydrateNow { project } => Response::from(c.hydrate(&project)),
+            Request::HydrateNow { project } => Response::from(c.hydrate_with_trigger(&project, Some("HydrateNow"))),
             Request::SetPaused { paused } => Response::from(c.set_paused(paused)),
             Request::GetConfig => Response::ok(self.current_config()),
             Request::TestRemote { config } => {
@@ -179,7 +179,7 @@ impl Engine {
                 r => Response::from(r),
             },
             Request::RestoreAllAndSave { config } => Response::from((|| {
-                for r in c.status()?.into_iter().filter(|r| r.state == State::Evicted) { c.hydrate(&r.name)?; }
+                for r in c.status()?.into_iter().filter(|r| r.state == State::Evicted) { c.hydrate_with_trigger(&r.name, Some("RestoreAllAndSave"))?; }
                 self.save_config(config)
             })()),
             Request::SetAutostart { enabled } => match &*self.autostart.lock().unwrap() {
