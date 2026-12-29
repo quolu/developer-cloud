@@ -6,17 +6,17 @@
 # Developer Cloud
 
 [![CI](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)](#クイックスタート)
 [![Languages](https://img.shields.io/badge/languages-43-success)](#対応言語)
 
 [English](README.md) · **日本語**
 
-[製品紹介サイト](https://kitepon.dev/products/developer-cloud/) · [v2.1.1 をダウンロード](https://github.com/quolu/developer-cloud/releases/tag/v2.1.1) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.1/SHA256SUMS) · [仕組み](#仕組み) · [macOS の権限仕様](#macos-の権限と動作仕様) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/)
+[製品紹介サイト](https://kitepon.dev/products/developer-cloud/) · [v2.1.2 をダウンロード](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.2/SHA256SUMS) · [仕組み](#仕組み) · [macOS の権限仕様](#macos-の権限と動作仕様) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/)
 
 > **使っていない開発フォルダを自宅NASへ逃がし、開いた瞬間に元へ戻します。**
-> 使っていない開発フォルダを、自宅NASや外付けドライブ上のSHA-256読み戻し検証済み単一 `.tar.zst` へ自動退避します。`v2.1.1` のローカルツリー索引により `ls` や Finder の一覧では復元せず、ファイルを開いた瞬間だけ通常のネイティブフォルダへ丸ごと戻します。外部クラウド不要・アカウント不要・テレメトリなし。
+> 使っていない開発フォルダを、自宅NASや外付けドライブ上のSHA-256読み戻し検証済み単一 `.tar.zst` へ自動退避します。ローカルツリー索引により `ls` や Finder の一覧では復元せず、ファイルを開いた瞬間だけ通常のネイティブフォルダへ丸ごと戻します。外部クラウド不要・アカウント不要・テレメトリなし。
 
 制作: [クオ](https://x.com/QLyun35332) / [kitepon.dev](https://kitepon.dev/)
 
@@ -26,7 +26,7 @@
 
 - **作業中のフォルダは100%通常のフォルダです。** APFS / NTFS / ext4 の素のディレクトリとして動作し、シンボリックリンク・実行権限・`.app` バンドル・`.git` の状態をそのまま保ちます。プレースホルダや同期クライアントの介入はありません。
 - **退避先には最新コピー1つだけを置きます。** プロジェクトごとに `<project>.tar.zst`（および小さな `.meta.json`）を1組だけ保存します。履歴やゴミ箱コピーは作りません。一時ファイルへ書き出し、退避先から読み戻してSHA-256を検証し、アトミックに置換したあとでローカルフォルダを削除します。
-- **v2.1.1 のローカルツリー索引で、一覧参照では復元しません。** 3 OSすべてで、フォルダ一覧やファイル属性の問い合わせにローカルのツリー索引が応答します。`ls`・Finder・Explorer・Spotlight で眺めた拍子に復元が始まる誤動作を防ぎます。
+- **ローカルツリー索引で、一覧参照では復元しません。** 3 OSすべてで、フォルダ一覧やファイル属性の問い合わせにローカルのツリー索引が応答します。`ls`・Finder・Explorer・Spotlight で眺めた拍子に復元が始まる誤動作を防ぎます。
 - **外部へ1バイトも送りません。** アカウントもテレメトリも外部クラウドも使いません。ネットワーク共有のパスワードはOS標準の秘密情報ストア（Keychain / 資格情報マネージャー / Secret Service）に保存し、設定ファイルやログへは一切書き出しません。
 - **標準で安全ガードが働きます。** ファイルハンドルが開いているフォルダ、シェルやプロセスのカレントディレクトリになっているフォルダ、稼働中の `git worktree` の親リポジトリ、ピン留めされたフォルダは退避しません。
 
@@ -38,7 +38,7 @@
 
 ## クイックスタート
 
-1. [Releases ページ](https://github.com/quolu/developer-cloud/releases/tag/v2.1.1)からお使いのOS向けパッケージをダウンロードします（ソースからのビルド手順は下記を参照してください）。
+1. [Releases ページ](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2)からお使いのOS向けパッケージをダウンロードします（ソースからのビルド手順は下記を参照してください）。
 2. **Developer Cloud** を起動します。
    - **Linux**（Debian 12 / Ubuntu 22.04 以降、`glibc 2.35` 以降）: tarball を展開して `./install.sh` を実行し、アプリメニューから *Developer Cloud* を起動します。トレイアイコンには StatusNotifier ホスト（KDE、または AppIndicator 拡張入りの GNOME）が必要です。
    - **macOS**（macOS 12 以降、Apple silicon / Intel ユニバーサル）: ZIPを展開し、`Developer Cloud.app` をアプリケーションフォルダへ移して起動します（メニューバーに常駐します）。ZIP内の `devcloud` コマンドを `/usr/local/bin` へコピーするとCLIも使えます。リリース版は Developer ID で署名・Apple 公証済みのため、Gatekeeper の警告なしで開けます。
@@ -94,7 +94,7 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 
 ## 注意事項と既知の制約
 
-- **macOS**: 実際の呼び出し元プロセスが `webdavfs_agent` の背後に隠れるため、プロセス単位のスキャナフィルタは設けていません。`nobrowse` と v2.1.1 のスタブ設定により Spotlight / Finder のインデックス対象から外しています。
+- **macOS**: 実際の呼び出し元プロセスが `webdavfs_agent` の背後に隠れるため、プロセス単位のスキャナフィルタは設けていません。`nobrowse` と `.metadata_never_index` スタブにより Spotlight / Finder のインデックス対象から外し、さらに `.git` の読み取りは対象プロジェクト内に作業ディレクトリを持つプロセスがある間だけ復元することで、Xcode や IDE のバックグラウンド Git スキャナによる誤復元を防いでいます（それ以外のファイルを開いた場合は従来通り復元します）。
 - **Windows**: `FILE_SHARE_DELETE` フラグ付きで開かれたファイルハンドルは使用中チェックで検出されません。
 - **上流ライブラリの既知制約**: Linux では無効ボタンがスクリーンリーダー上「有効」と報告される場合があります（`accesskit_atspi_common` 0.18.1 の仕様）。Linux のテキスト入力欄は AT-SPI EditableText を公開しないため、音声コントロールの set-value は数値欄のみで動作します。macOS のトレイアイコンは `tray-icon` 0.28 の仕様上アクセシブル名を持てません（ツールチップは設定済みです）。
 - **復元中の書き込み保全**: 復元処理の途中に書き込まれたファイルは、プロジェクト内へ統合されるか、同名競合時に `<state フォルダの staging>/recovered/` へ保全されます。`...-evict` はアーカイブ後に変更が入ったため削除せず残したフォルダ、`...-leftover` は中断された復元コピーです（プロジェクトが完全に復元できていれば削除可能です）。
