@@ -6,17 +6,17 @@
 # Developer Cloud
 
 [![CI](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.1)
+[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)](#quick-start)
 [![Languages](https://img.shields.io/badge/languages-43-success)](#languages)
 
 **English** · [日本語](README.ja.md)
 
-[Product Site](https://kitepon.dev/en/products/developer-cloud/) · [Download v2.1.1](https://github.com/quolu/developer-cloud/releases/tag/v2.1.1) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.1/SHA256SUMS) · [How It Works](#how-it-works) · [macOS Notes](#macos-permissions-honestly) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/en/)
+[Product Site](https://kitepon.dev/en/products/developer-cloud/) · [Download v2.1.2](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.2/SHA256SUMS) · [How It Works](#how-it-works) · [macOS Notes](#macos-permissions-honestly) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/en/)
 
 > **Free your SSD without breaking a single project path.**
-> Offload idle project directories to a single SHA-256 read-back verified `.tar.zst` archive on your own NAS or external drive. Browse directories cold via the `v2.1.1` local tree manifest; open any file and the whole native folder restores in place — zero cloud, zero account, zero telemetry.
+> Offload idle project directories to a single SHA-256 read-back verified `.tar.zst` archive on your own NAS or external drive. Browse directories cold via the local tree manifest; open any file and the whole native folder restores in place — zero cloud, zero account, zero telemetry.
 
 Created by [Quo](https://x.com/QLyun35332) at [kitepon.dev](https://kitepon.dev/en/).
 
@@ -93,7 +93,7 @@ sh packaging/linux/package.sh | sh packaging/macos/build-app.sh | packaging\wind
 
 ## Notes and limits
 
-- macOS: the real caller is hidden behind `webdavfs_agent`, so there is no per-process scanner filter there; `nobrowse` and the v2.1.1 `.metadata_never_index` stub keep Spotlight/Finder away.
+- macOS: the real caller is hidden behind `webdavfs_agent`, so there is no per-process scanner filter there; `nobrowse` and the `.metadata_never_index` stub keep Spotlight/Finder away, and reading `.git` restores only while a process has its working directory in the project (shielding evicted repos from background Xcode/IDE Git scanners; opening any other file restores as before).
 - Windows: handles opened with `FILE_SHARE_DELETE` are not seen by the in-use probe.
 - Known limitations in upstream libraries: on Linux, disabled buttons are still reported as enabled to screen readers (`accesskit_atspi_common` 0.18.1 drops the "enabled" state only for read-only text fields); on Linux text fields expose no AT-SPI EditableText, so a set-value request (voice control) works only on number fields; on macOS the tray icon has no accessible name (`tray-icon` 0.28 has no API for it; the tooltip is set).
 - After a restore, anything written while it ran is kept: in the project, or in `<state folder's staging>/recovered/` when the name was taken. A `...-evict` folder there is a project folder that changed after it was archived and was kept instead of deleted. A `...-leftover` folder there is only a cut-off restore copy (delete it when the project folder is complete); other folders hold your files.
