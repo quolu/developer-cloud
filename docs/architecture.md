@@ -4,6 +4,8 @@ This is the canonical contract of the workspace. Every crate talks to another on
 
 ## Modules and ports
 
+### Module graph
+
 ```mermaid
 flowchart LR
   APP["devcloud-app"] -->|P2, P5| CORE["devcloud-core"]
@@ -15,6 +17,8 @@ flowchart LR
   CORE -->|"P4 read"| CRED["OS secret store"]
   APP -->|"P4 write"| CRED
 ```
+
+### Modules
 
 | Module (crate) | Owns | Provides | Uses |
 |---|---|---|---|
