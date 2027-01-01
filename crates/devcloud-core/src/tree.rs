@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,8 +16,29 @@ pub enum Kind { File, Dir, Symlink }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Entry { pub rel_path: String, pub kind: Kind, pub size: u64, pub mtime: u64, pub mode: u32, pub target: Option<String> }
 
+/// `info`: the bytes (hex) of the bundle Info.plist files, by `rel_path`; None = written before they were kept.
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Manifest { pub project: String, pub fingerprint: String, pub archive_sha256: String, pub entries: Vec<Entry> }
+pub struct Manifest { pub project: String, pub fingerprint: String, pub archive_sha256: String, pub entries: Vec<Entry>, #[serde(default)] pub info: Option<Info> }
+
+pub type Info = BTreeMap<String, String>;
+
+/// A larger Info.plist is not kept.
+pub const INFO_CAP: u64 = 1 << 20;
+
+/// A bundle's Info.plist: system readers (tccd, LaunchServices) open it with no user action.
+pub fn is_bundle_info(rel: &str) -> bool {
+    let bundle = |n: &str, kinds: &[&str]| n.rsplit_once('.').is_some_and(|(_, x)| kinds.iter().any(|k| x.eq_ignore_ascii_case(k)));
+    let any = ["app", "appex", "framework", "xpc", "bundle"];
+    let p: Vec<&str> = rel.split('/').collect();
+    let Some((name, dirs)) = p.split_last() else { return false };
+    name.eq_ignore_ascii_case("Info.plist") && match dirs {
+        [.., b, c] if c.eq_ignore_ascii_case("Contents") => bundle(b, &any),
+        // where a macOS framework really keeps it
+        [.., b, v, _, r] if v.eq_ignore_ascii_case("Versions") && r.eq_ignore_ascii_case("Resources") => bundle(b, &["framework"]),
+        [.., b] => bundle(b, &any),
+        [] => false,
+    }
+}
 
 /// Binds Core::tree into a gate.
 pub type TreeFn = Arc<dyn Fn(&str) -> Result<Arc<IndexedTree>> + Send + Sync>;
@@ -24,7 +46,7 @@ pub type TreeFn = Arc<dyn Fn(&str) -> Result<Arc<IndexedTree>> + Send + Sync>;
 /// Symlinks followed by one `resolve` call at most (a loop ends here).
 const MAX_HOPS: u32 = 16;
 
-pub struct IndexedTree { map: HashMap<String, Entry>, children: HashMap<String, Vec<String>> }
+pub struct IndexedTree { map: HashMap<String, Entry>, children: HashMap<String, Vec<String>>, info: HashMap<String, Vec<u8>> }
 
 fn parent_of(rel: &str) -> &str { rel.rsplit_once('/').map_or("", |x| x.0) }
 fn name_of(rel: &str) -> &str { rel.rsplit_once('/').map_or(rel, |x| x.1) }
@@ -47,8 +69,14 @@ impl IndexedTree {
         let mut children: HashMap<String, Vec<String>> = HashMap::new();
         for k in map.keys().filter(|k| !k.is_empty()) { children.entry(parent_of(k).to_string()).or_default().push(name_of(k).to_string()); }
         for v in children.values_mut() { v.sort(); }
-        Self { map, children }
+        Self { map, children, info: HashMap::new() }
     }
+    pub fn with_info(mut self, info: Info) -> Self {
+        self.info = info.into_iter().filter_map(|(k, v)| Some((k, hex::decode(v).ok()?))).collect();
+        self
+    }
+    /// The kept bytes of the bundle Info.plist at `rel` (a resolved `rel_path`).
+    pub fn info(&self, rel: &str) -> Option<&[u8]> { self.info.get(rel).map(|v| v.as_slice()) }
     /// The entry at `rel` ("" = the project folder), symlinks not followed.
     pub fn get(&self, rel: &str) -> Option<&Entry> { self.map.get(rel) }
     /// Names directly inside the folder `rel`.
@@ -104,18 +132,20 @@ fn slashed(p: &Path) -> String {
 }
 
 /// Entries of the local folder, the same walk the archive is written with.
-pub(crate) fn from_dir(dir: &Path) -> Result<Vec<Entry>> {
-    let mut out = vec![];
-    archive::walk(dir, &mut |_, rel, m, node| {
+pub(crate) fn from_dir(dir: &Path) -> Result<(Vec<Entry>, Info)> {
+    let (mut out, mut info) = (vec![], Info::new());
+    archive::walk(dir, &mut |p, rel, m, node| {
         let (kind, size, target) = match node {
             Node::Dir => (Kind::Dir, 0, None),
             Node::File => (Kind::File, m.len(), None),
             Node::Link(t) => (Kind::Symlink, 0, Some(slashed(&archive::plain_target(t)))),
         };
-        out.push(Entry { rel_path: slashed(rel), kind, size, mtime: archive::mtime_secs(m), mode: archive::mode(m) & 0o7777, target });
+        let rel = slashed(rel);
+        if kind == Kind::File && size <= INFO_CAP && is_bundle_info(&rel) { info.insert(rel.clone(), hex::encode(fs::read(p)?)); }
+        out.push(Entry { rel_path: rel, kind, size, mtime: archive::mtime_secs(m), mode: archive::mode(m) & 0o7777, target });
         Ok(())
     })?;
-    Ok(out)
+    Ok((out, info))
 }
 
 /// A tar path as a manifest key; None = not a plain path inside the project.
@@ -130,21 +160,27 @@ fn safe_rel(p: &Path) -> Option<String> {
 
 /// Backfill for an archive mirrored without a manifest: reads the headers of the whole stream and verifies its SHA-256.
 pub(crate) fn from_archive(remote: &Path, project: &str) -> Result<Manifest> {
-    let mut entries = BTreeMap::new();
+    let (mut entries, mut info) = (BTreeMap::new(), Info::new());
     let meta = archive::read_verified(remote, project, |ar| {
         for e in ar.entries()? {
-            let e = e?;
+            let mut e = e?;
             let Some(rel) = safe_rel(&e.path()?) else { continue };
             let t = e.header().entry_type();
             let (kind, size, target) = if t.is_dir() { (Kind::Dir, 0, None) }
                 else if t.is_symlink() { (Kind::Symlink, 0, e.link_name()?.map(|l| l.to_string_lossy().into_owned())) }
                 else { (Kind::File, e.size(), None) };
             let h = e.header();
-            entries.insert(rel.clone(), Entry { rel_path: rel, kind, size, mtime: h.mtime().unwrap_or(0), mode: h.mode().unwrap_or(0) & 0o7777, target });
+            let (mtime, mode) = (h.mtime().unwrap_or(0), h.mode().unwrap_or(0) & 0o7777);
+            if kind == Kind::File && size <= INFO_CAP && is_bundle_info(&rel) {
+                let mut b = vec![];
+                e.read_to_end(&mut b)?;
+                info.insert(rel.clone(), hex::encode(b));
+            }
+            entries.insert(rel.clone(), Entry { rel_path: rel, kind, size, mtime, mode, target });
         }
         Ok(())
     })?;
-    Ok(Manifest { project: project.into(), fingerprint: meta.fingerprint, archive_sha256: meta.sha256, entries: entries.into_values().collect() })
+    Ok(Manifest { project: project.into(), fingerprint: meta.fingerprint, archive_sha256: meta.sha256, entries: entries.into_values().collect(), info: Some(info) })
 }
 
 #[cfg(test)]

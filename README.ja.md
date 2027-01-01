@@ -6,14 +6,14 @@
 # Developer Cloud
 
 [![CI](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2)
+[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.3)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)](#クイックスタート)
 [![Languages](https://img.shields.io/badge/languages-43-success)](#対応言語)
 
 [English](README.md) · **日本語**
 
-[製品紹介サイト](https://kitepon.dev/products/developer-cloud/) · [v2.1.2 をダウンロード](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.2/SHA256SUMS) · [仕組み](#仕組み) · [macOS の権限仕様](#macos-の権限と動作仕様) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/)
+[製品紹介サイト](https://kitepon.dev/products/developer-cloud/) · [v2.1.3 をダウンロード](https://github.com/quolu/developer-cloud/releases/tag/v2.1.3) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.3/SHA256SUMS) · [仕組み](#仕組み) · [macOS の権限仕様](#macos-の権限と動作仕様) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/)
 
 > **使っていない開発フォルダを自宅NASへ逃がし、開いた瞬間に元へ戻します。**
 > 使っていない開発フォルダを、自宅NASや外付けドライブ上のSHA-256読み戻し検証済み単一 `.tar.zst` へ自動退避します。ローカルツリー索引により `ls` や Finder の一覧では復元せず、ファイルを開いた瞬間だけ通常のネイティブフォルダへ丸ごと戻します。外部クラウド不要・アカウント不要・テレメトリなし。
@@ -38,7 +38,7 @@
 
 ## クイックスタート
 
-1. [Releases ページ](https://github.com/quolu/developer-cloud/releases/tag/v2.1.2)からお使いのOS向けパッケージをダウンロードします（ソースからのビルド手順は下記を参照してください）。
+1. [Releases ページ](https://github.com/quolu/developer-cloud/releases/tag/v2.1.3)からお使いのOS向けパッケージをダウンロードします（ソースからのビルド手順は下記を参照してください）。
 2. **Developer Cloud** を起動します。
    - **Linux**（Debian 12 / Ubuntu 22.04 以降、`glibc 2.35` 以降）: tarball を展開して `./install.sh` を実行し、アプリメニューから *Developer Cloud* を起動します。トレイアイコンには StatusNotifier ホスト（KDE、または AppIndicator 拡張入りの GNOME）が必要です。
    - **macOS**（macOS 12 以降、Apple silicon / Intel ユニバーサル）: ZIPを展開し、`Developer Cloud.app` をアプリケーションフォルダへ移して起動します（メニューバーに常駐します）。ZIP内の `devcloud` コマンドを `/usr/local/bin` へコピーするとCLIも使えます。リリース版は Developer ID で署名・Apple 公証済みのため、Gatekeeper の警告なしで開けます。

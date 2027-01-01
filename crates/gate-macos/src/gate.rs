@@ -1,5 +1,5 @@
 use crate::{guard, meta};
-use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, safety, tree::TreeFn, Error, Result};
+use devcloud_core::{control::ConnLimit, gate::OsTransparentGate, tree::{is_bundle_info, TreeFn}, Error, Result};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::io::{BufReader, Read, Write};
@@ -11,8 +11,16 @@ use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use devcloud_core::safety::has_cwd_in;
+#[cfg(not(target_os = "macos"))] // test builds of the server on Linux
+fn has_cwd_in(_: &Path) -> bool { false }
+
 /// Core::hydrate_by(project, what triggered it).
 pub type HydrateFn = Arc<dyn Fn(&str, &str) -> Result<bool> + Send + Sync>;
+
+/// Core::queue_info_fill(project).
+pub type FillFn = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Clone, PartialEq)]
 enum Phase { Stub, Working, Ready(PathBuf), Failed }
@@ -20,7 +28,7 @@ enum Phase { Stub, Working, Ready(PathBuf), Failed }
 /// `canon_dir`: the folder's real path, resolved before anything was mounted on it.
 struct Project { dir: PathBuf, canon_dir: PathBuf, phase: Mutex<Phase>, cv: Condvar, last: Mutex<std::time::Instant> }
 /// `secret`: this run's HTTP Basic password (guard::new_secret); a request without it gets 401 before anything is looked up or restored.
-struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, tree: OnceLock<TreeFn>, secret: String, gets: ConnLimit }
+struct Shared { projects: Mutex<HashMap<String, Arc<Project>>>, hydrate: OnceLock<HydrateFn>, tree: OnceLock<TreeFn>, fill: OnceLock<FillFn>, secret: String, gets: ConnLimit }
 
 pub struct MacGate { shared: Arc<Shared>, port: u16, root: Option<PathBuf> }
 
@@ -44,7 +52,7 @@ impl MacGate {
         let l = TcpListener::bind("127.0.0.1:0").map_err(io)?;
         let port = l.local_addr().map_err(io)?.port();
         trace(format!("http server on 127.0.0.1:{port}"));
-        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), secret, gets: ConnLimit::default() });
+        let shared = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), fill: OnceLock::new(), secret, gets: ConnLimit::default() });
         let s = shared.clone();
         let limit = ConnLimit::default();
         std::thread::spawn(move || for c in l.incoming().flatten() {
@@ -54,7 +62,7 @@ impl MacGate {
         });
         Ok(Arc::new(Self { shared, port, root: canon }))
     }
-    pub fn bind(&self, f: HydrateFn, t: TreeFn) { let _ = self.shared.hydrate.set(f); let _ = self.shared.tree.set(t); }
+    pub fn bind(&self, f: HydrateFn, t: TreeFn, i: FillFn) { let _ = self.shared.hydrate.set(f); let _ = self.shared.tree.set(t); let _ = self.shared.fill.set(i); }
 }
 
 /// Mount point `mp` lies at or under `root` (by path components: "/Users/x/Developer" is not under "/Users/x/Dev").
@@ -130,7 +138,11 @@ impl OsTransparentGate for MacGate {
         // Atomic exchange: the project path is never missing.
         let (a, b) = (CString::new(staged.as_os_str().as_bytes()).unwrap(), CString::new(dir.as_os_str().as_bytes()).unwrap());
         trace("swap".into());
-        if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } != 0 { return Err(io(std::io::Error::last_os_error())); }
+        #[cfg(target_os = "macos")]
+        let swapped = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0;
+        #[cfg(not(target_os = "macos"))] // test builds of the server on Linux
+        let swapped = { let _ = (a, b); false };
+        if !swapped { return Err(io(std::io::Error::last_os_error())); }
         // Committed. `staged` is now the old stub dir; Core::hydrate keeps whatever was written into it (a failed rmdir here must not undo the restore).
         Ok(())
     }
@@ -211,7 +223,7 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
         // a bad path is refused before anything can start a restore
         let Some(safe) = safe else { return send(&mut w, 404, "Not Found", "text/plain", &[], b"", method == "HEAD"); };
         let ready = p.phase.lock().unwrap().clone();
-        let _get = if method == "GET" && !matches!(ready, Phase::Ready(_)) && !meta::OPT_OUT.contains(&rel.as_str()) {
+        let _get = if method == "GET" && !matches!(ready, Phase::Ready(_)) && !meta::OPT_OUT.contains(&rel.as_str()) && !is_bundle_info(&rel) {
             let Some(slot) = sh.gets.try_acquire(MAX_GETS) else { return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"busy", false) };
             Some(slot)
         } else { None };
@@ -219,9 +231,14 @@ fn serve_conn(c: TcpStream, sh: Arc<Shared>) {
         if !matches!(ready, Phase::Ready(_)) {
             let tree = || sh.tree.get().ok_or_else(|| Error::State("no tree bound".into())).and_then(|t| t(&name));
             // a restore already under way takes every reader
-            let has_cwd = || ready == Phase::Working || safety::has_cwd_in(&p.canon_dir);
+            let has_cwd = || ready == Phase::Working || has_cwd_in(&p.canon_dir);
             match meta::answer(&method, &depth, &safe.to_string_lossy(), tree, has_cwd) {
                 meta::Answer::Restore => {}
+                meta::Answer::Info(bytes, mtime) => return send(&mut w, 200, "OK", "application/octet-stream", &[("Last-Modified", http_date(mtime as i64))], &bytes, false),
+                meta::Answer::Unfilled => {
+                    if let Some(fill) = sh.fill.get() { fill(&name); }
+                    return send(&mut w, 503, "Service Unavailable", "text/plain", &[], b"", false);
+                }
                 meta::Answer::Root => return propfind(&mut w, &[stat_res(path.clone(), std::fs::metadata(p.dir.parent().unwrap_or(Path::new("/"))).ok().as_ref(), true)]),
                 meta::Answer::List(items) => {
                     let list: Vec<Res> = items.into_iter().map(|i| Res { href: match &i.name { Some(n) => format!("{}/{n}", path.trim_end_matches('/')), None => path.clone() }, mtime: i.mtime as i64, ctime: i.mtime as i64, size: i.size, dir: i.dir }).collect();
@@ -304,6 +321,43 @@ fn propfind(w: &mut TcpStream, ents: &[Res]) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use devcloud_core::tree::{Entry, IndexedTree, Kind};
+
+    fn get(sh: &Arc<Shared>, path: &str) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let s = sh.clone();
+        let server = l.accept().unwrap().0;
+        std::thread::spawn(move || serve_conn(server, s));
+        // "devcloud:s"
+        write!(c, "GET {path} HTTP/1.1\r\nAuthorization: Basic ZGV2Y2xvdWQ6cw==\r\n\r\n").unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).expect("answered without waiting for the restore");
+        out
+    }
+
+    #[test]
+    fn bundle_info_is_answered_while_a_restore_is_running() {
+        let filled = Arc::new(Mutex::new(Vec::new()));
+        let sh = Arc::new(Shared { projects: Mutex::new(HashMap::new()), hydrate: OnceLock::new(), tree: OnceLock::new(), fill: OnceLock::new(), secret: "s".into(), gets: ConnLimit::default() });
+        let _ = sh.tree.set(Arc::new(|_: &str| {
+            let file = |p: &str| Entry { rel_path: p.into(), kind: Kind::File, size: 2, mtime: 0, mode: 0, target: None };
+            Ok(Arc::new(IndexedTree::new(vec![file("X.app/Contents/Info.plist"), file("Old.app/Contents/Info.plist")]).with_info([("X.app/Contents/Info.plist".to_string(), "6869".to_string())].into())))
+        }));
+        let f = filled.clone();
+        let _ = sh.fill.set(Arc::new(move |p: &str| f.lock().unwrap().push(p.to_string())));
+        sh.projects.lock().unwrap().insert("p".into(), Arc::new(Project { dir: "/nonexistent/p".into(), canon_dir: "/nonexistent/p".into(), phase: Mutex::new(Phase::Working), cv: Condvar::new(), last: Mutex::new(std::time::Instant::now()) }));
+        // every GET slot taken by readers waiting for the restore
+        let _held: Vec<_> = (0..MAX_GETS).map(|_| sh.gets.try_acquire(MAX_GETS).unwrap()).collect();
+        let r = get(&sh, "/p/X.app/Contents/Info.plist");
+        assert!(r.starts_with("HTTP/1.1 200") && r.ends_with("\r\n\r\nhi"), "{r}");
+        let r = get(&sh, "/p/Old.app/Contents/Info.plist");
+        assert!(r.starts_with("HTTP/1.1 503"), "{r}");
+        assert_eq!(*filled.lock().unwrap(), ["p"]);
+    }
+
     #[test]
     fn stale_sweep_compares_path_components() {
         assert!(super::is_under("/Users/x/Dev/app", "/Users/x/Dev"));

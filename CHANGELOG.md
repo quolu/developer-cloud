@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.1.3
+- macOS: reading an `Info.plist` of an app (or appex, framework, XPC service, bundle) inside an evicted folder no longer restores the folder, and no longer waits while it is being restored. macOS reads these by itself, for example at login. For folders evicted before this version the first read fails at once while the file is fetched from the archive; the next read succeeds.
+
 ## 2.1.2
 - macOS: background Git scanners (Xcode, IDE language servers) no longer restore evicted repositories. Reading `.git` restores only while some process of yours has its working directory in the project (`cd repo && git status`, `git -C repo`); opening any other file restores as before.
 - All systems: the log line of a restore says what triggered it.

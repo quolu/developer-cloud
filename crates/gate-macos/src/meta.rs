@@ -1,5 +1,5 @@
 //! What an evicted stub answers without restoring: listing and metadata from the tree manifest. Portable, so its rules are tested on every OS.
-use devcloud_core::{tree::{Entry, IndexedTree, Kind}, Result};
+use devcloud_core::{tree::{is_bundle_info, Entry, IndexedTree, Kind}, Result};
 use std::sync::Arc;
 
 /// Served as existing empty files: their presence tells Spotlight (mds) not to index the stub volume (a 404 permits indexing).
@@ -40,6 +40,10 @@ pub enum Answer {
     Unavailable,
     /// The bytes of an existing file are being read: restore.
     Restore,
+    /// A bundle's Info.plist, from the manifest: (bytes, mtime). Never restores.
+    Info(Vec<u8>, u64),
+    /// A bundle's Info.plist the manifest has no bytes of: fail the read, have them filled, never restore.
+    Unfilled,
 }
 
 fn item(name: Option<String>, e: Option<&Entry>) -> Item {
@@ -60,7 +64,9 @@ pub fn answer(method: &str, depth: &str, rel: &str, tree: impl FnOnce() -> Resul
     let Ok(t) = tree() else { return if probe { Answer::NotFound } else { Answer::Unavailable } };
     let Some(e) = t.resolve(rel) else { return Answer::NotFound };
     match method {
-        "GET" => if e.kind == Kind::Dir || probe_file(rel) || ((is_shielded_git(rel) || is_shielded_git(&e.rel_path)) && !has_cwd()) { Answer::NotFound } else { Answer::Restore },
+        "GET" => if e.kind == Kind::Dir || probe_file(rel) || ((is_shielded_git(rel) || is_shielded_git(&e.rel_path)) && !has_cwd()) { Answer::NotFound }
+            else if is_bundle_info(rel) || is_bundle_info(&e.rel_path) { t.info(&e.rel_path).map_or(Answer::Unfilled, |b| Answer::Info(b.to_vec(), e.mtime)) }
+            else { Answer::Restore },
         "HEAD" => Answer::Head(item(None, Some(e))),
         _ => {
             let mut list = vec![item(None, Some(e))];
@@ -113,6 +119,24 @@ mod tests {
         assert_eq!(answer("PROPFIND", "1", "src", away, idle), Answer::Unavailable);
         assert_eq!(answer("GET", "0", "src/a.txt", away, idle), Answer::Unavailable);
         assert_eq!(answer("GET", "0", "._x", away, idle), Answer::NotFound);
+    }
+
+    #[test]
+    fn a_bundle_info_plist_is_answered_from_the_manifest_and_never_restores() {
+        let kept = ["X.app/Contents/Info.plist", "a/b/X.app/Info.plist", "p/E.appex/Contents/Info.plist", "F.framework/Info.plist", "F.framework/Versions/A/Resources/Info.plist", "s/S.xpc/Contents/Info.plist", "R.bundle/Contents/Info.plist"];
+        let bare = ["Old.app/Contents/Info.plist"];
+        let real = ["X.app/Contents/MacOS/X", "X.app/Contents/Resources/Info.plist", "Info.plist", "src/Info.plist", "X.app/Contents/PkgInfo"];
+        let t = || {
+            let file = |p: &&str| Entry { rel_path: (*p).into(), kind: Kind::File, size: 2, mtime: 9, mode: 0, target: None };
+            let mut all: Vec<Entry> = kept.iter().chain(&bare).chain(&real).map(file).collect();
+            all.push(Entry { rel_path: "F.framework/Resources".into(), kind: Kind::Symlink, size: 0, mtime: 1, mode: 0, target: Some("Versions/A/Resources".into()) });
+            Ok(Arc::new(IndexedTree::new(all).with_info(kept.iter().map(|p| (p.to_string(), "6869".to_string())).collect())))
+        };
+        for rel in kept.into_iter().chain(["F.framework/Resources/Info.plist"]) { assert_eq!(answer("GET", "0", rel, t, idle), Answer::Info(b"hi".to_vec(), 9), "{rel}"); }
+        for rel in bare { assert_eq!(answer("GET", "0", rel, t, idle), Answer::Unfilled, "{rel}"); }
+        for rel in real { assert_eq!(answer("GET", "0", rel, t, idle), Answer::Restore, "{rel}"); }
+        assert_eq!(answer("GET", "0", "X.app/Contents/Info.plist", away, idle), Answer::Unavailable);
+        assert_eq!(answer("GET", "0", "Y.app/Contents/Info.plist", t, idle), Answer::NotFound);
     }
 
     #[test]

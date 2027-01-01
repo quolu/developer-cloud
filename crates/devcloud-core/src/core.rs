@@ -129,6 +129,9 @@ pub struct Core {
     hydrations: Mutex<std::collections::HashMap<String, (u64, Option<(String, bool)>)>>,
     /// Tree manifests of evicted projects in RAM; the per-project lock makes one reader do a backfill.
     trees: Mutex<std::collections::HashMap<String, TreeSlot>>,
+    /// Projects whose Info.plist fill is queued or running, and the turn that reads one archive at a time.
+    filling: Mutex<std::collections::HashSet<String>>,
+    fill_turn: Mutex<()>,
     /// Projects whose last mirror/evict failed with a local I/O error.
     backoff: Mutex<std::collections::HashMap<String, Backoff>>,
 }
@@ -164,7 +167,7 @@ impl Core {
         let db = Activity::open(&cfg.state_dir.join("state.sqlite"))?;
         let guard = RwLock::new(SafetyGuard::new(&cfg.pins));
         let hot = RwLock::new(Hot { idle_secs: cfg.idle_secs, zstd_level: cfg.zstd_level, remote_root: cfg.remote_root.clone(), mount: cfg.mount.clone() });
-        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), extracts: Default::default(), hydrations: Mutex::new(Default::default()), trees: Default::default(), backoff: Default::default() })
+        Ok(Self { cfg, events: EventBus::default(), db: Mutex::new(db), gate, guard, hot, online: AtomicBool::new(true), extracts: Default::default(), hydrations: Mutex::new(Default::default()), trees: Default::default(), filling: Default::default(), fill_turn: Default::default(), backoff: Default::default() })
     }
 
     pub fn hot(&self) -> Hot { self.hot.read().unwrap().clone() }
@@ -353,9 +356,37 @@ impl Core {
                 m
             }
         };
-        let t = Arc::new(IndexedTree::new(m.entries));
+        let t = Arc::new(IndexedTree::new(m.entries).with_info(m.info.unwrap_or_default()));
         *cached = Some(t.clone());
         Ok(t)
+    }
+
+    /// A manifest from before the Info.plist bytes were kept gets them from the archive, in the background. Returns at once, never restores.
+    pub fn queue_info_fill(self: &Arc<Self>, project: &str) {
+        if !self.filling.lock().unwrap().insert(project.to_string()) { return; }
+        let (c, project) = (self.clone(), project.to_string());
+        std::thread::spawn(move || {
+            {
+                let _turn = c.fill_turn.lock().unwrap();
+                if let Err(e) = c.fill_info(&project) { c.events.emit(Event::Error { project: project.clone(), message: e.to_string(), code: e.code().into() }); }
+            }
+            c.filling.lock().unwrap().remove(&project);
+        });
+    }
+
+    /// No project lock: a restore of the same project must not wait for this.
+    fn fill_info(&self, project: &str) -> Result<()> {
+        let path = tree::manifest_path(&self.cfg.state_dir, project)?;
+        let old = || tree::load(&path, project).filter(|m| m.info.is_none());
+        if old().is_none() { return Ok(()); }
+        self.remote_up()?;
+        let m = tree::from_archive(&self.remote_root(), project)?;
+        // a mirror may have replaced the manifest while the archive was read
+        if old().is_some_and(|x| x.archive_sha256 == m.archive_sha256) {
+            tree::save(&path, &m)?;
+            self.drop_tree(project);
+        }
+        Ok(())
     }
 
     fn drop_tree(&self, project: &str) { self.trees.lock().unwrap().remove(project); }
@@ -363,8 +394,8 @@ impl Core {
     /// Writes the manifest of the folder that was just found equal to archive `m`. A failure is covered by the backfill in `tree`.
     fn write_manifest(&self, project: &str, dir: &std::path::Path, m: &Meta) {
         let Ok(path) = tree::manifest_path(&self.cfg.state_dir, project) else { return };
-        if tree::load(&path, project).is_some_and(|x| x.archive_sha256 == m.sha256) { return; }
-        let res = tree::from_dir(dir).and_then(|entries| tree::save(&path, &tree::Manifest { project: project.into(), fingerprint: m.fingerprint.clone(), archive_sha256: m.sha256.clone(), entries }));
+        if tree::load(&path, project).is_some_and(|x| x.archive_sha256 == m.sha256 && x.info.is_some()) { return; }
+        let res = tree::from_dir(dir).and_then(|(entries, info)| tree::save(&path, &tree::Manifest { project: project.into(), fingerprint: m.fingerprint.clone(), archive_sha256: m.sha256.clone(), entries, info: Some(info) }));
         if let Err(e) = res { self.events.emit(Event::Error { project: project.into(), message: e.to_string(), code: e.code().into() }); }
         self.drop_tree(project);
     }
