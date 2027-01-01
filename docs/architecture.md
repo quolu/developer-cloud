@@ -4,10 +4,22 @@ This is the canonical contract of the workspace. Every crate talks to another on
 
 ## Modules and ports
 
+```mermaid
+flowchart LR
+  APP["devcloud-app"] -->|P2, P5| CORE["devcloud-core"]
+  APP -->|"P6"| DESK["desktop session"]
+  CLI["devcloud (CLI)"] -->|P2, P5| CORE
+  CORE -->|P1| GATE["gate-linux / gate-macos / gate-windows"]
+  GATE -->|"callbacks: hydrate, tree, queue_info_fill (macOS)"| CORE
+  CORE -->|P3| REM["remote_root archives"]
+  CORE -->|"P4 read"| CRED["OS secret store"]
+  APP -->|"P4 write"| CRED
+```
+
 | Module (crate) | Owns | Provides | Uses |
 |---|---|---|---|
 | `devcloud-core` | project rows (`<state_dir>/state.sqlite`), local tree manifests (`<state_dir>/trees/<project>~<8-hex-sha256(project)>.json`), per-project locks, archives in `remote_root`, event bus | P2, P5 server | P1, P3, P4 (read) |
-| `gate-linux`, `gate-macos`, `gate-windows` | the stub over an evicted folder (FUSE mount / loopback WebDAV mount / cfapi placeholder) | P1 | P2 `hydrate` & `tree` callbacks |
+| `gate-linux`, `gate-macos`, `gate-windows` | the stub over an evicted folder (FUSE mount / loopback WebDAV mount / cfapi placeholder) | P1 | P2 `hydrate`, `tree` & (macOS) `queue_info_fill` callbacks |
 | `devcloud` (CLI) | nothing persistent | `devcloud serve` (headless daemon) | P2, P5 client |
 | `devcloud-app` | window, tray, setup wizard, autostart entry, SMB password entries | P6 | P2, P4, P5 |
 
@@ -22,11 +34,25 @@ This is the canonical contract of the workspace. Every crate talks to another on
 
 ### P1 on macOS: the loopback WebDAV listener
 
+```mermaid
+flowchart TD
+  R["Reader (user app, tccd, Finder)"] --> K["webdavfs + webdavfs_agent"] --> L["gate-macos listener"]
+  L -->|"bad secret or path"| X["401 / 404"]
+  L -->|"folder already restored (Ready)"| S["bytes from the staged folder"]
+  L -->|"listing, metadata"| T["P2 tree(project): local manifest"]
+  L -->|"GET bundle Info.plist"| T
+  T -->|"Info.plist bytes kept"| B["200 at once, no restore"]
+  T -->|"older manifest, no bytes"| U["503 at once"] --> Q["P2 queue_info_fill: one archive at a time"] --> P3["P3 archive"]
+  Q -->|"bytes"| T
+  L -->|"GET any other existing file"| W["wait_ready"] --> H["P2 hydrate"] --> P3
+  H -->|"staged folder"| S
+```
+
 - One in-process HTTP server on `127.0.0.1:<random port>`, mounted per evicted folder with `mount_webdav -S -o nobrowse,rdonly`; restore swaps with `renamex_np(RENAME_SWAP)`.
 - Secret path: the per-run secret is 32 random bytes from the OS, kept in this process only. It reaches `mount_webdav -S -i` as the HTTP Basic password over a pty (`script`), written only when the tool prints its user-name / password prompt, so it is never in argv, the URL, the mount table or the keychain. `mount_webdav` is bounded (30 s); on a failure the whole tool, including the `webdavfs_agent` it started, is killed, the path is `umount -f`ed, and the project takes the EVICTING failure edge (aside restored).
 - Boundary: the listener serves only the mounts this daemon made. A request must carry a per-run secret that is not visible to other users (not in the mount table, argv or the URL); anything else gets 401 (with `Connection: close`) and never starts a restore. Before the secret is proven a peer gets 5 s between reads, 8 KiB per line, 64 headers and no body read or allocated; after it a body over 64 KiB gets 413. At most 64 connection threads: more are closed at accept. Every response carries `Connection: close` (one request per connection), so idle mounts never hold a connection slot.
 - Paths: the request path is percent-decoded once, split into `<project>/<rel>`, and `rel` is accepted only if every component is a normal name (no `..`, no root, no prefix). The served file must resolve inside the staged folder of that project; otherwise 404 and no restore.
-- Spotlight opt-out & metadata-only browsing: `.metadata_never_index` and `.metadata_never_index_unless_rootfs` are served as existing 0-byte virtual files across all four paths until the folder is restored (`Phase::Stub | Working | Failed`) (`PROPFIND Depth: 0`, included in root `PROPFIND /<project>/` `Depth: 1` so `webdavfs.kext` never caches `ENOENT`, `HEAD` `200 OK`, and `GET` `200 OK` empty body with zero hydration), so Spotlight (`mds`) opts out of indexing evicted stub volumes. `PROPFIND` (`Depth: 0`/`1`, with `Depth: infinity` capped to `1`) and `HEAD` answer from P2 `tree(project)` with zero hydration (resolving in-tree relative symlinks with bounded hops); `GET` of missing paths or directories returns `404` with zero hydration; only `GET` of an existing non-probe file triggers `wait_ready()` -> `Core::hydrate()`.
+- Spotlight opt-out & metadata-only browsing: `.metadata_never_index` and `.metadata_never_index_unless_rootfs` are served as existing 0-byte virtual files across all four paths until the folder is restored (`Phase::Stub | Working | Failed`) (`PROPFIND Depth: 0`, included in root `PROPFIND /<project>/` `Depth: 1` so `webdavfs.kext` never caches `ENOENT`, `HEAD` `200 OK`, and `GET` `200 OK` empty body with zero hydration), so Spotlight (`mds`) opts out of indexing evicted stub volumes. `PROPFIND` (`Depth: 0`/`1`, with `Depth: infinity` capped to `1`) and `HEAD` answer from P2 `tree(project)` with zero hydration (resolving in-tree relative symlinks with bounded hops); `GET` of missing paths or directories returns `404` with zero hydration; only `GET` of an existing file that is neither a probe nor a bundle's `Info.plist` triggers `wait_ready()` -> `Core::hydrate()`.
 - Passive `.git` scanner shield (named protection: prevent background IDE/Xcode `WorkingCopyScanner` crawlers from silently hydrating evicted `.git` repos and destroying reclaimed disk space): on `GET` of `.git` or `.git/**` (exact component boundary, ASCII case-insensitive, excluding `.git/worktrees/**` so a linked worktree can hydrate its base repo; checking both raw `rel` and symlink-resolved `e.rel_path`, while leaving `.gitignore`/`.gitattributes`/`.gitmodules`/`.github/**` unshielded) during `Phase::Stub | Phase::Failed` (bypassed when `Phase::Working`), `MacGate` caps blocking `GET`s at `48` of `64` (`503` on overflow so `>= 16` slots remain free for re-entrant `PROPFIND`/`HEAD`/`OPTIONS`) and checks same-UID process `cwd` (`cdir` via serialized `safety::has_cwd_in`, zero negative caching, failing open on PID-list error, never holding `projects`/`phase` locks) against the precomputed canonical `<developer_root>/<project>` (component-wise `Path::starts_with`, never `canonicalize`/stat on the live WebDAV mount). If no process has `cwd` at or inside `<project>`, `MacGate` returns `404 Not Found` with zero hydration. Self-exit: entering `<project>` (`cd <proj> && git ...`, `git -C <proj> ...`), opening any non-`.git` project file (`README.md`, `Package.swift`, `*.xcodeproj`), or `HydrateNow` hydrates immediately (external non-`chdir` invocations like `git --git-dir=<proj>/.git` or local `git clone <proj> <dst>` from outside self-exit via `git -C`, `cd`, or `devcloud hydrate`).
 - Trigger observability: all 3 OS gates pass the triggering operation/relative path (and caller basename on Linux/Windows) into `HydrateFn(project, trigger)` -> `Core::hydrate_with_trigger` (P5 `HydrateNow`/`RestoreAllAndSave` pass their op name), which records a sanitized (`redact()`, single-line, `<= 256` chars) optional `trigger` on `Event::ProjectStateChanged` (broadcast to `entries`, `logs`, and `SubscribeEvents`, and shown in the desktop Logs tab across all 43 locales).
 
@@ -45,7 +71,7 @@ This is the canonical contract of the workspace. Every crate talks to another on
 | EVICTING | restart | aside exists, dir missing, empty, or marker-only | LOCAL | remove any leftover `.devcloud-stub` marker and empty dir, restore aside before any `.tmp` sweep |
 | EVICTING | restart | no aside, dir stub, missing, empty, or marker-only | EVICTED | remove any leftover `.devcloud-stub` marker, re-install stub |
 | EVICTED | file-byte read / mutation / Restore | non-scanner, non-self caller (`GET` / `open` / `FETCH_DATA` / Linux or Windows mutation) or user `HydrateNow` | HYDRATING | single flight, remote up, extract to `<p>.tmp` with SHA-256 |
-| EVICTED | metadata / listing / scanner probe | `PROPFIND` / `HEAD` / `getattr` / `lookup` / `readdir` / `readlink` / `FETCH_PLACEHOLDERS`, Spotlight virtual files, macOS external `.git` `GET` without in-project `cwd`, or scanner/self-PID caller | EVICTED | answered from P2 `tree(project)` manifest (or `404`/refused for passive `.git` / scanners / self) without restore |
+| EVICTED | metadata / listing / scanner probe | `PROPFIND` / `HEAD` / `getattr` / `lookup` / `readdir` / `readlink` / `FETCH_PLACEHOLDERS`, Spotlight virtual files, macOS external `.git` `GET` without in-project `cwd`, macOS `GET` of a bundle's `Info.plist`, or scanner/self-PID caller | EVICTED | answered from P2 `tree(project)` manifest (or `404`/refused for passive `.git` / scanners / self) without restore |
 | EVICTED | daemon start (`restore_stubs`) | folder is a gate stub | EVICTED | nothing |
 | EVICTED | daemon start | folder missing, empty, or holding only the `.devcloud-stub` marker | EVICTED | remove the marker, install the gate stub; never LOCAL |
 | EVICTED | daemon start | folder holds files matching `row.fingerprint` | LOCAL | the folder is the live copy (restored by hand) |
