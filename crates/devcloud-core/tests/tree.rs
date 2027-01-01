@@ -56,6 +56,34 @@ fn manifest_is_written_cached_backfilled_and_fails_closed_offline() {
 }
 
 #[test]
+fn bundle_info_bytes_are_kept_and_an_old_manifest_loads_and_is_filled_without_a_restore() {
+    let (_t, cfg) = setup();
+    let app = cfg.developer_root.join("p/X.app/Contents");
+    fs::create_dir_all(app.join("MacOS")).unwrap();
+    fs::write(app.join("Info.plist"), "plist").unwrap(); fs::write(app.join("MacOS/X"), "bin").unwrap();
+    let c = core(&cfg);
+    assert!(c.evict_at("p", u64::MAX / 2).unwrap());
+    let rel = "X.app/Contents/Info.plist";
+    assert_eq!(c.tree("p").unwrap().info(rel), Some(b"plist".as_slice()), "kept at mirror time");
+    assert_eq!(c.tree("p").unwrap().info("X.app/Contents/MacOS/X"), None);
+    // backfilled from the archive: the same bytes
+    fs::remove_dir_all(cfg.state_dir.join("trees")).unwrap();
+    assert_eq!(core(&cfg).tree("p").unwrap().info(rel), Some(b"plist".as_slice()));
+    // a manifest written before the bytes were kept
+    let path = fs::read_dir(cfg.state_dir.join("trees")).unwrap().next().unwrap().unwrap().path();
+    let text = fs::read_to_string(&path).unwrap();
+    let old = format!("{}}}", &text[..text.find(",\"info\":").unwrap()]);
+    fs::write(&path, old).unwrap();
+    let c = core(&cfg);
+    let tr = c.tree("p").unwrap();
+    assert_eq!((tr.get(rel).unwrap().size, tr.info(rel)), (5, None));
+    c.queue_info_fill("p");
+    let start = std::time::Instant::now();
+    while c.tree("p").unwrap().info(rel).is_none() { assert!(start.elapsed().as_secs() < 10, "not filled"); std::thread::sleep(std::time::Duration::from_millis(20)); }
+    assert!(MarkerGate.is_stub(&cfg.developer_root.join("p")), "still evicted");
+}
+
+#[test]
 fn an_evicted_linked_worktree_neither_blocks_its_repo_nor_is_looked_into() {
     let (_t, cfg) = setup();
     let (repo, wt) = (cfg.developer_root.join("repo"), cfg.developer_root.join("repo--wt"));

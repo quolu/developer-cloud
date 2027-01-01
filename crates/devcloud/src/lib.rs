@@ -24,7 +24,7 @@ pub fn start_engine(cfg: Config, config_path: PathBuf, has_window: bool) -> Resu
     #[cfg(target_os = "macos")]
     let (core, bind): (Arc<Core>, Box<dyn Fn(Arc<Core>)>) = {
         let g = gate_macos::MacGate::start(&cfg.developer_root)?;
-        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let t = c.clone(); g.bind(Arc::new(move |p, why| c.hydrate_with_trigger(p, Some(why))), Arc::new(move |p| t.tree(p))) }))
+        (Arc::new(Core::new(cfg, g.clone())?), Box::new(move |c: Arc<Core>| { let (t, i) = (c.clone(), c.clone()); g.bind(Arc::new(move |p, why| c.hydrate_with_trigger(p, Some(why))), Arc::new(move |p| t.tree(p)), Arc::new(move |p| i.queue_info_fill(p))) }))
     };
     #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     let (core, bind): (Arc<Core>, Box<dyn Fn(Arc<Core>)>) = (Arc::new(Core::new(cfg, Arc::new(MarkerGate))?), Box::new(|_| {}));

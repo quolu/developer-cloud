@@ -5,7 +5,8 @@
 //! The listener serves only this daemon's mounts: every request carries a per-run secret (see `guard`) and may not leave the staged folder.
 pub mod guard;
 pub mod meta;
-#[cfg(target_os = "macos")]
+// also built for tests on Linux: the server is plain sockets
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod gate;
 #[cfg(target_os = "macos")]
 pub use gate::*;

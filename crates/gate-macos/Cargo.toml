@@ -11,4 +11,5 @@ devcloud-core = { path = "../devcloud-core" }
 libc = "0.2"
 
 [dev-dependencies]
+libc = "0.2"
 tempfile = "3"
