@@ -5,6 +5,7 @@ BIN=${DEVCLOUD_BIN:?}; CLI=$BIN
 T=$(mktemp -d); trap 'kill $PID 2>/dev/null; umount -f "$T/Developer/p" 2>/dev/null; umount -f "$T/Developer/g" 2>/dev/null; rm -rf "$T"' EXIT
 mkdir -p "$T/Developer/p/sub" "$T/share" "$T/state"
 echo hello > "$T/Developer/p/sub/a.txt"; ln -s sub/a.txt "$T/Developer/p/link"; printf '#!/bin/sh\n' > "$T/Developer/p/run.sh"; chmod 755 "$T/Developer/p/run.sh"; git -C "$T/Developer/p" init -q
+mkdir -p "$T/Developer/p/X.app/Contents/MacOS"; printf '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.devcloud.e2e</string></dict></plist>' > "$T/Developer/p/X.app/Contents/Info.plist"; printf '#!/bin/sh\n' > "$T/Developer/p/X.app/Contents/MacOS/X"
 mkdir -p "$T/Developer/g"; git -C "$T/Developer/g" init -q
 printf 'developer_root="%s/Developer"\nremote_root="%s/share"\nstate_dir="%s/state"\nidle_secs=0\n' "$T" "$T" "$T" > "$T/config.toml"
 # A project created seconds ago still has fresh FS events that watchers (mds, git UIs) act on by stat-ing it, which restores a just-mounted
@@ -18,6 +19,8 @@ echo "[0] evicted + stub mounted: $(grep -c 'evicted: Ok(true)' "$T/out.log") st
 echo "ls start $(TS)"; ls -l "$T/Developer" >/dev/null; echo "ls end $(TS)"; echo "[1] parent ls: staging dirs=$(ls -A "$T/Developer/.devcloud-staging" 2>/dev/null | wc -l) (expect 0)"
 ls -lR "$T/Developer/p" >/dev/null; stat "$T/Developer/p/sub/a.txt" >/dev/null; cat "$T/Developer/p/.metadata_never_index"
 [ "$(mount | grep -c "Developer/p")" = 1 ] && [ -z "$(ls -A "$T/Developer/.devcloud-staging" 2>/dev/null)" ] && echo "[1b] listing/stat/Spotlight opt-out restore nothing PASS" || { echo "[1b] FAIL" >&2; cat "$T/err.log"; exit 1; }
+# tccd and LaunchServices read a bundle's Info.plist by themselves: served at once, never a restore
+[ "$(plutil -extract CFBundleIdentifier raw "$T/Developer/p/X.app/Contents/Info.plist")" = dev.devcloud.e2e ] && [ "$(mount | grep -c "Developer/p ")" = 1 ] && ! grep -q "restore start p" "$T/err.log" && echo "[1c] bundle Info.plist without a restore PASS" || { echo "[1c] FAIL" >&2; cat "$T/err.log"; exit 1; }
 S=$(date +%s); echo "cat at $(date +%S).$(python3 -c "import time;print(int(time.time()*1000)%1000)")" ; [ "$(cat "$T/Developer/p/sub/a.txt")" = hello ] && echo "[2] child read PASS ($(( $(date +%s)-S ))s)"
 sleep 1
 echo "[3] webdav mounts after (expect 0): $(mount | grep -c "Developer/p")"
