@@ -6,14 +6,14 @@
 # Developer Cloud
 
 [![CI](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/quolu/developer-cloud/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.3)
+[![Release](https://img.shields.io/github/v/release/quolu/developer-cloud)](https://github.com/quolu/developer-cloud/releases/tag/v2.1.4)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-informational)](#quick-start)
 [![Languages](https://img.shields.io/badge/languages-43-success)](#languages)
 
 **English** · [日本語](README.ja.md)
 
-[Product Site](https://kitepon.dev/en/products/developer-cloud/) · [Download v2.1.3](https://github.com/quolu/developer-cloud/releases/tag/v2.1.3) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.3/SHA256SUMS) · [How It Works](#how-it-works) · [macOS Notes](#macos-permissions-honestly) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/en/)
+[Product Site](https://kitepon.dev/en/products/developer-cloud/) · [Download v2.1.4](https://github.com/quolu/developer-cloud/releases/tag/v2.1.4) · [SHA256SUMS](https://github.com/quolu/developer-cloud/releases/download/v2.1.4/SHA256SUMS) · [How It Works](#how-it-works) · [macOS Notes](#macos-permissions-honestly) · [CHANGELOG](CHANGELOG.md) · [SECURITY](SECURITY.md) · [CONTRIBUTING](CONTRIBUTING.md) · [kitepon.dev](https://kitepon.dev/en/)
 
 > **Free your SSD without breaking a single project path.**
 > Offload idle project directories to a single SHA-256 read-back verified `.tar.zst` archive on your own NAS or external drive. Browse directories cold via the local tree manifest; open any file and the whole native folder restores in place — zero cloud, zero account, zero telemetry.
