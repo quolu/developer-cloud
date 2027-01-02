@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.4
+- Windows: listing an evicted folder that holds a name of 66 characters or more no longer creates unreadable entries (error 363, a defect of the Windows Cloud Filter driver), so such folders restore again. Folders already damaged this way are repaired by the next restore. A damaged subfolder cannot be deleted by Windows; the empty remains are left under `.devcloud-staging\recovered`.
+- Windows: a restore that fails no longer removes entries from the folder listing.
+
 ## 2.1.3
 - macOS: reading an `Info.plist` of an app (or appex, framework, XPC service, bundle) inside an evicted folder no longer restores the folder, and no longer waits while it is being restored. macOS reads these by itself, for example at login. For folders evicted before this version the first read fails at once while the file is fetched from the archive; the next read succeeds.
 
