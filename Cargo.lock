@@ -1399,6 +1399,7 @@ name = "gate-windows"
 version = "2.1.4"
 dependencies = [
  "devcloud-core",
+ "tempfile",
  "windows 0.101.0",
 ]
 
