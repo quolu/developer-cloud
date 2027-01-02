@@ -60,6 +60,25 @@ flowchart TD
 - Passive `.git` scanner shield (named protection: prevent background IDE/Xcode `WorkingCopyScanner` crawlers from silently hydrating evicted `.git` repos and destroying reclaimed disk space): on `GET` of `.git` or `.git/**` (exact component boundary, ASCII case-insensitive, excluding `.git/worktrees/**` so a linked worktree can hydrate its base repo; checking both raw `rel` and symlink-resolved `e.rel_path`, while leaving `.gitignore`/`.gitattributes`/`.gitmodules`/`.github/**` unshielded) during `Phase::Stub | Phase::Failed` (bypassed when `Phase::Working`), `MacGate` caps blocking `GET`s at `48` of `64` (`503` on overflow so `>= 16` slots remain free for re-entrant `PROPFIND`/`HEAD`/`OPTIONS`) and checks same-UID process `cwd` (`cdir` via serialized `safety::has_cwd_in`, zero negative caching, failing open on PID-list error, never holding `projects`/`phase` locks) against the precomputed canonical `<developer_root>/<project>` (component-wise `Path::starts_with`, never `canonicalize`/stat on the live WebDAV mount). If no process has `cwd` at or inside `<project>`, `MacGate` returns `404 Not Found` with zero hydration. Self-exit: entering `<project>` (`cd <proj> && git ...`, `git -C <proj> ...`), opening any non-`.git` project file (`README.md`, `Package.swift`, `*.xcodeproj`), or `HydrateNow` hydrates immediately (external non-`chdir` invocations like `git --git-dir=<proj>/.git` or local `git clone <proj> <dst>` from outside self-exit via `git -C`, `cd`, or `devcloud hydrate`).
 - Trigger observability: all 3 OS gates pass the triggering operation/relative path (and caller basename on Linux/Windows) into `HydrateFn(project, trigger)` -> `Core::hydrate_with_trigger` (P5 `HydrateNow`/`RestoreAllAndSave` pass their op name), which records a sanitized (`redact()`, single-line, `<= 256` chars) optional `trigger` on `Event::ProjectStateChanged` (broadcast to `entries`, `logs`, and `SubscribeEvents`, and shown in the desktop Logs tab across all 43 locales).
 
+### P1 on Windows: listing and restore
+
+```mermaid
+flowchart TD
+  L[A program lists an evicted folder] --> FP[FETCH_PLACEHOLDERS]
+  FP --> T[P2 tree: names, sizes, times]
+  T --> C["Child placeholders, each with the same 2-byte FileIdentity"]
+  R[A program reads a file, or HydrateNow] --> X[P2 extracts the archive into .devcloud-staging]
+  X --> W[Waiting readers get their bytes]
+  W --> D[Remove placeholders that have no local bytes]
+  D -->|file record corrupt: error 363| S[Rewrite the record with SUPERSEDE, then remove it]
+  D -->|folder record corrupt| A["Move the parent folder to .devcloud-staging/recovered, make it again, move healthy entries back"]
+  S --> M
+  A --> M
+  D --> M[Move the extracted files in]
+  M -->|ok| N[settle: placeholders become plain NTFS, project LOCAL]
+  M -->|error| B[Put the removed placeholders back, project EVICTED]
+```
+
 ## Project states (persisted in `state.sqlite`)
 
 | State | Event | Condition | Next | Action / invariant |
