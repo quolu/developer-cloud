@@ -47,8 +47,9 @@ fn trace(s: String) { if std::env::var_os("DEVCLOUD_TRACE").is_some() { eprintln
 impl WindowsGate {
     /// Registers (idempotent) and connects `root` as the sync root. `scanners` adds to DEFAULT_SCANNERS.
     pub fn start(root: &Path, scanners: &[String]) -> Result<Arc<Self>> {
-        let rs = root.to_string_lossy().into_owned();
-        let root_norm = rs.get(2..).unwrap_or(&rs).to_ascii_lowercase(); // volume-relative, as CF_CALLBACK_INFO.NormalizedPath
+        // volume-relative, as CF_CALLBACK_INFO.NormalizedPath; long names, links followed (the configured spelling may differ, e.g. RUNNER~1)
+        let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()).to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let root_norm = real.get(2..).unwrap_or(&real).trim_end_matches('\\').to_ascii_lowercase();
         let shared = Arc::new(Shared { root: root.to_path_buf(), root_norm, scanners: scanner_set(scanners), hydrate: OnceLock::new(), tree: OnceLock::new(), waiters: Waiters::default() });
         *SHARED.lock().unwrap() = Some(shared.clone());
         let w = wide(root);
@@ -94,6 +95,17 @@ fn base_name(image: &str) -> &str { image.rsplit('\\').next().unwrap_or(image) }
 unsafe fn caller(i: &CF_CALLBACK_INFO) -> (bool, String) {
     if i.ProcessInfo.is_null() { return (false, String::new()); }
     ((*i.ProcessInfo).ProcessId == std::process::id(), (*i.ProcessInfo).ImagePath.to_string().unwrap_or_default())
+}
+/// NormalizedPath with long names. It keeps 8.3 names as the caller spelled them, which matched neither the root nor the tree: the folder was
+/// then listed as empty for good. Expanding reads only listings of folders that are already populated.
+unsafe fn long_path(i: &CF_CALLBACK_INFO) -> String {
+    let norm = i.NormalizedPath.to_string().unwrap_or_default();
+    if !norm.contains('~') { return norm; }
+    let drive = format!(r"\\?\{}", i.VolumeDosName.to_string().unwrap_or_default());
+    let short = wide(Path::new(&format!("{drive}{norm}")));
+    let mut long = vec![0u16; 32768];
+    let n = GetLongPathNameW(PCWSTR(short.as_ptr()), Some(&mut long)) as usize;
+    String::from_utf16_lossy(&long[..n]).get(drive.len()..).filter(|s| !s.is_empty()).map_or(norm, str::to_string)
 }
 fn request(i: &CF_CALLBACK_INFO) -> Request { Request { conn: i.ConnectionKey, transfer: i.TransferKey, request: i.RequestKey } }
 
@@ -213,7 +225,7 @@ unsafe extern "system" fn on_fetch_placeholders(info: *const CF_CALLBACK_INFO, _
     let none = CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_NONE;
     let done = CF_OPERATION_TRANSFER_PLACEHOLDERS_FLAG_DISABLE_ON_DEMAND_POPULATION;
     if !own && is_scanner(&sh.scanners, &img) { return placeholders(r, STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE, none, &mut []); }
-    let norm = i.NormalizedPath.to_string().unwrap_or_default();
+    let norm = long_path(i);
     trace(format!("fetch_placeholders path={norm} image={img}"));
     // The sync root itself holds only real directories; a folder that is being filled needs no placeholders.
     let Some((p, rel)) = split(&norm, &sh.root_norm) else { return placeholders(r, NTSTATUS(0), done, &mut []) };
@@ -239,7 +251,7 @@ unsafe extern "system" fn on_fetch_data(info: *const CF_CALLBACK_INFO, params: *
     let (own, img) = caller(i);
     if own { return refuse(STATUS_CLOUD_FILE_UNSUCCESSFUL); }
     if is_scanner(&sh.scanners, &img) { return refuse(STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE); }
-    let norm = i.NormalizedPath.to_string().unwrap_or_default();
+    let norm = long_path(i);
     trace(format!("fetch_data path={norm} image={img}"));
     let (Some((p, rel)), Some(h)) = (split(&norm, &sh.root_norm), sh.hydrate.get()) else { return refuse(STATUS_CLOUD_FILE_UNSUCCESSFUL) };
     let why = format!("FETCH_DATA {rel} ({})", base_name(&img));
@@ -262,7 +274,7 @@ unsafe fn on_change(info: *const CF_CALLBACK_INFO, what: What) {
     let (own, img) = caller(i);
     if own { return ack(req, &what, NTSTATUS(0)); }
     if is_scanner(&sh.scanners, &img) { return ack(req, &what, STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE); }
-    let norm = i.NormalizedPath.to_string().unwrap_or_default();
+    let norm = long_path(i);
     let Some((p, rel)) = split(&norm, &sh.root_norm) else { return ack(req, &what, NTSTATUS(0)) };
     let Some(h) = sh.hydrate.get() else { return ack(req, &what, STATUS_CLOUD_FILE_UNSUCCESSFUL) };
     trace(format!("change path={norm} image={img}"));
@@ -426,6 +438,13 @@ mod tests {
         // only a driver with the defect damages them; elsewhere this is a plain restore
         eprintln!("damaged by the old batch: {:?}", entries.iter().filter(|f| !healthy(&folder.join(f))).collect::<Vec<_>>());
     }
+    /// The 8.3 spelling; the same path where the volume makes no short names.
+    fn short(p: &Path) -> PathBuf {
+        let mut s = vec![0u16; 32768];
+        let n = unsafe { GetShortPathNameW(PCWSTR(wide(p).as_ptr()), Some(&mut s)) } as usize;
+        assert!(n > 0, "{p:?}");
+        PathBuf::from(String::from_utf16_lossy(&s[..n]))
+    }
     fn stage(root: &Path, project: &str) -> PathBuf {
         let staged = devcloud_core::gate::staged_path(&root.join(".devcloud-staging"), project);
         let _ = std::fs::remove_dir_all(&staged);
@@ -441,7 +460,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let gate = WindowsGate::start(&root, &[]).unwrap();
         let _root = Root(root.clone());
-        gate.bind(Arc::new(|_: &str, _: &str| Err(Error::State("not in this test".into()))), Arc::new(|_: &str| {
+        gate.bind(Arc::new(|_: &str, _: &str| Err(Error::State("not in this test".into()))), Arc::new(|project: &str| {
+            if project.contains('~') { return Err(Error::State(format!("short name {project}"))); }
             Ok(Arc::new(IndexedTree::new(files().map(|f| Entry { rel_path: f, kind: Kind::File, size: 5, mtime: 1, mode: 0, target: None }).into())))
         }));
 
@@ -450,6 +470,13 @@ mod tests {
         gate.install_stub(&p).unwrap();
         list(&p);
         for f in files() { assert!(healthy(&p.join(&f)), "{f}"); }
+
+        // a program that spells the path with 8.3 names (PROJEC~1) gets the same listing
+        let v = root.join("a-long-project-name");
+        gate.install_stub(&v).unwrap();
+        eprintln!("short spelling: {:?}", short(&v));
+        list(&short(&v));
+        for f in files() { assert!(healthy(&v.join(&f)), "8.3: {f}"); }
 
         // folders listed by an earlier version restore, at the top of a project ("q") and below it ("s/sub"); the user's own file stays
         for (project, sub) in [("q", ""), ("s", "sub")] {
